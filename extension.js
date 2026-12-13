@@ -220,16 +220,13 @@ export default class NotchBarExtension extends Extension {
                 style: 'color: #aab3c2;' }));
             return;
         }
-        St.TextureCache.get_default().load_uri_async(uri, 56, 56, 1, null, (cache, result) => {
-            try {
-                const [content] = cache.load_uri_async_finish(result);
-                if (generation === this._albumArtGeneration && this._albumArt)
-                    this._albumArt.set_child(new St.Widget({ content }));
-            } catch (_error) {
-                if (generation === this._albumArtGeneration && this._albumArt)
-                    this._albumArt.set_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 26 }));
-            }
-        });
+        try {
+            const image = St.TextureCache.get_default().load_uri_async(uri, 56, 56, 1);
+            if (generation === this._albumArtGeneration && this._albumArt)
+                this._albumArt.set_child(image);
+        } catch (_error) {
+            this._albumArt.set_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 26 }));
+        }
     }
 
     _refreshMediaProgress() {
@@ -370,13 +367,19 @@ export default class NotchBarExtension extends Extension {
             this._refreshFocusButton(this._focusRemaining);
             return;
         }
-        const duration = this._focusRemaining ?? this._settings.get_int('focus-duration') * 60;
+        const configuredMinutes = Number(this._settings.get_int('focus-duration'));
+        const duration = this._focusRemaining ??
+            (Number.isFinite(configuredMinutes) && configuredMinutes > 0 ? configuredMinutes : 25) * 60;
         this._focusRemaining = duration;
         this._focusSessionDuration = Math.ceil(duration / 60);
         this._focusPaused = false;
         this._focusEndTime = Math.floor(GLib.get_monotonic_time() / 1000000) + duration;
         this._focusTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
-            const remaining = this._focusEndTime - Math.floor(GLib.get_monotonic_time() / 1000000);
+            const remaining = Number(this._focusEndTime) - Math.floor(GLib.get_monotonic_time() / 1000000);
+            if (!Number.isFinite(remaining)) {
+                this._resetFocusTimer();
+                return GLib.SOURCE_REMOVE;
+            }
             if (remaining <= 0) {
                 this._focusTimerId = null;
                 this._focusEndTime = null;
@@ -600,10 +603,10 @@ export default class NotchBarExtension extends Extension {
         const progressRow = new St.BoxLayout({ vertical: false, y_align: Clutter.ActorAlign.CENTER, style: 'margin-top: 6px; spacing: 6px;' });
         this._trackPosition = new St.Label({ text: '0:00', style: 'color: #818898; font-size: 9px;' });
         this._trackDuration = new St.Label({ text: '0:00', style: 'color: #818898; font-size: 9px;' });
-        this._trackProgress = new St.Widget({ x_expand: true, style: 'height: 3px; min-height: 3px; max-height: 3px; background-color: rgba(255,255,255,0.18); border-radius: 2px; padding: 0; border-width: 0;' });
-        this._trackProgress.set_size(180, 3);
-        this._trackProgressFill = new St.Widget({ style: `height: 3px; min-height: 3px; max-height: 3px; background-color: ${this._settings.get_string('accent-color')}; border-radius: 2px; padding: 0; border-width: 0;` });
-        this._trackProgressFill.set_size(0, 3);
+        this._trackProgress = new St.Widget({ x_expand: true, style: 'background-color: rgba(255,255,255,0.18); border-radius: 2px; padding: 0; border-width: 0;' });
+        this._trackProgress.set_size(180, 2);
+        this._trackProgressFill = new St.Widget({ style: `background-color: ${this._settings.get_string('accent-color')}; border-radius: 2px; padding: 0; border-width: 0;` });
+        this._trackProgressFill.set_size(0, 2);
         this._trackProgress.add_child(this._trackProgressFill);
         progressRow.add_child(this._trackPosition);
         progressRow.add_child(this._trackProgress);
