@@ -31,7 +31,7 @@ export default class NotchBarExtension extends Extension {
             name: 'notchbar-indicator',
             reactive: true,
             can_focus: true,
-            style: 'background-color: #050608; border-radius: 0 0 15px 15px;'
+            style: 'background-color: rgba(0,0,0,0.82); background-gradient-direction: vertical; background-gradient-start: rgba(0,0,0,0.96); background-gradient-end: rgba(24,26,32,0.78); border-bottom: 1px solid rgba(255,255,255,0.18); border-radius: 0 0 15px 15px; box-shadow: 0 4px 18px rgba(0,0,0,0.48);'
         });
         this._notch.set_size(NOTCH_WIDTH, NOTCH_HEIGHT);
 
@@ -492,7 +492,7 @@ export default class NotchBarExtension extends Extension {
             vertical: false,
             reactive: true,
             can_focus: true,
-            style: 'background-color: rgba(20, 22, 28, 0.97); border: 1px solid rgba(255,255,255,0.13); border-radius: 22px; padding: 22px;'
+            style: 'background-color: rgba(8,10,14,0.84); background-gradient-direction: vertical; background-gradient-start: rgba(18,20,26,0.88); background-gradient-end: rgba(5,6,9,0.88); border: 1px solid rgba(255,255,255,0.16); border-radius: 22px; padding: 22px; box-shadow: 0 12px 36px rgba(0,0,0,0.42);'
         });
         this._card.set_size(this._cardWidth, CARD_HEIGHT);
 
@@ -533,8 +533,12 @@ export default class NotchBarExtension extends Extension {
         }, 'background-color: rgba(255,255,255,0.09); border-radius: 12px; color: #e9ebf2;'));
         clockColumn.add_child(this._makeButton('Notifications', 124, () => {
             const dateMenu = Main.panel.statusArea.dateMenu;
-            if (dateMenu?.menu?.toggle)
-                dateMenu.menu.toggle();
+            this._removeCard();
+            GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                if (dateMenu?.menu?.open)
+                    dateMenu.menu.open();
+                return GLib.SOURCE_REMOVE;
+            });
         }, 'background-color: rgba(255,255,255,0.06); border-radius: 12px; color: #c5cad4; margin-top: 8px;'));
         clockColumn.add_child(this._makeButton('Lock', 124, () => {
             if (Main.screenShield && typeof Main.screenShield.lock === 'function')
