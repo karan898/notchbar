@@ -52,7 +52,7 @@ export default class NotchBarExtension extends Extension {
             vertical: false,
             visible: false,
             y_align: Clutter.ActorAlign.CENTER,
-            style: 'spacing: 3px; margin-left: 16px; margin-right: 6px;'
+            style: 'spacing: 3px; margin-left: 16px; margin-right: 6px; height: 18px; min-height: 18px; max-height: 18px;'
         });
         this._waveBars = [];
         const waveColors = ['#34d399', '#2dd4bf', '#22d3ee', '#38bdf8', '#818cf8'];
@@ -534,7 +534,7 @@ export default class NotchBarExtension extends Extension {
         clockColumn.add_child(this._makeButton('Notifications', 124, () => {
             const dateMenu = Main.panel.statusArea.dateMenu;
             this._removeCard();
-            GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 180, () => {
                 if (dateMenu?.menu?.open)
                     dateMenu.menu.open();
                 return GLib.SOURCE_REMOVE;
