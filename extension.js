@@ -827,7 +827,7 @@ export default class NotchBarExtension extends Extension {
             'background-color: rgba(255,255,255,0.08); border-radius: 10px; color: #e9ebf2;'));
         this._calendarArea.add_child(header);
 
-        const weekdays = new St.BoxLayout({ vertical: false, style: 'margin-top: 16px; margin-bottom: 5px;' });
+        const weekdays = new St.BoxLayout({ vertical: false, style: 'margin-top: 8px; margin-bottom: 3px;' });
         for (const dayName of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) {
             weekdays.add_child(new St.Label({
                 text: dayName,
@@ -839,14 +839,15 @@ export default class NotchBarExtension extends Extension {
         this._calendarArea.add_child(weekdays);
 
         let dayNumber = 1;
-        for (let week = 0; week < 6; week++) {
+        const weekCount = Math.ceil((offset + daysInMonth) / 7);
+        for (let week = 0; week < weekCount; week++) {
             const row = new St.BoxLayout({ vertical: false });
             for (let weekday = 0; weekday < 7; weekday++) {
                 const cell = week * 7 + weekday;
                 const day = cell - offset + 1;
                 if (day < 1 || day > daysInMonth) {
                     const blank = new St.Widget();
-                    blank.set_size(42, 36);
+                    blank.set_size(42, 30);
                     row.add_child(blank);
                     continue;
                 }
@@ -868,7 +869,7 @@ export default class NotchBarExtension extends Extension {
                     this._refreshClock();
                     this._renderCalendar();
                 }, style);
-                dayButton.set_size(42, 36);
+                dayButton.set_size(42, 30);
                 row.add_child(dayButton);
             }
             this._calendarArea.add_child(row);
@@ -943,7 +944,9 @@ export default class NotchBarExtension extends Extension {
         const stageWidth = global.stage.get_width();
         const desiredX = notchX + (notchWidth - this._cardWidth) / 2;
         const x = Math.max(12, Math.min(stageWidth - this._cardWidth - 12, desiredX));
-        const y = notchY + this._notch.get_height() + 8;
+        const desiredY = notchY + this._notch.get_height() + 8;
+        const stageHeight = global.stage.get_height();
+        const y = Math.min(desiredY, Math.max(8, stageHeight - this._card.get_height() - 8));
         this._card.set_position(Math.round(x), Math.round(y));
     }
 
