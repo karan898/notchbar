@@ -23,13 +23,14 @@ Keep this as the project’s feature backlog. Check an item only after its imple
 - [x] Album thumbnail in the collapsed notch; middle-click toggles playback and scroll changes tracks
 - [x] Black-glass and high-contrast themes
 - [x] Compact layout preference
-- [x] Built-in clipboard history panel with optional Super+V / Super+Shift+V shortcut (off by default), click-to-copy, clear, and up to 30 session-only text entries
+- [x] Built-in clipboard history panel with optional Super+Shift+V / Ctrl+Alt+V shortcut (off by default), click-to-copy, clear, and up to 30 session-only text entries
 - [x] Album artwork in the expanded player card
 - [x] Clear feedback when the active player does not support a requested control
 - [x] Queue details when exposed by the active MPRIS player
 - [x] Adaptive popup sizing and scrolling for short or narrow screens
+- [x] Disabling the extension clears session clipboard history and stops a running focus timer.
+- [x] Clipboard recording can be paused in Preferences; pausing clears the current history.
 - [ ] Verify high-contrast readability across Shell and GTK themes
-
 ## Release checklist
 
 - [x] Publish GitHub v1.0.0 release with install ZIP
@@ -37,4 +38,5 @@ Keep this as the project’s feature backlog. Check an item only after its imple
 - [x] Add listing screenshot
 - [ ] Check compatibility beyond GNOME 50
 - [ ] Review install, disable, cleanup, and error paths on a clean GNOME 50 profile
+- [ ] Verify lock/unlock session behavior on a live GNOME 50 desktop
 - [x] Submit to extensions.gnome.org for review — submitted as extension #12340; [review status](https://extensions.gnome.org/review/79939) is unreviewed

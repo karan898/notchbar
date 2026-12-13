@@ -58,5 +58,10 @@
       <summary>Open clipboard history</summary>
       <description>Optional shortcut for NotchBar's built-in, session-only clipboard history. Configure it in Preferences.</description>
     </key>
+    <key name="clipboard-recording" type="b">
+      <default>true</default>
+      <summary>Record clipboard history</summary>
+      <description>Turn off to stop recording copied text. Turning it off also clears the current history.</description>
+    </key>
   </schema>
 </schemalist>

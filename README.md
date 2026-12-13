@@ -18,7 +18,7 @@ NotchBar is a standalone GNOME Shell extension. Media activity and controls use 
 
 ## Features
 
-- Centered live clock and interactive calendar
+- Centered live clock and interactive calendar that follows your locale's first day of the week
 - Track title and artist, player cycling, previous/play/pause/next, 10-second seek, and progress display
 - Non-pink animated playback bars with reduced-motion option
 - Click-outside dismissal and Escape-to-close
@@ -31,7 +31,7 @@ NotchBar is a standalone GNOME Shell extension. Media activity and controls use 
 - Album thumbnail in the collapsed notch (middle-click toggles playback; scroll skips tracks)
 - Preferences for high-contrast/black-glass themes, compact mode, focus presets, and shortcut choices
 - Responsive popup with wheel/touch scrolling and no persistent scrollbar
-- Built-in, session-only text clipboard history (up to 30 entries). Open it from the notch card; optional Super+V or Super+Shift+V shortcuts can be enabled in Preferences. The shortcut is off by default. Click an entry to copy it again; history clears on logout or extension disable.
+- Built-in, session-only text clipboard history (up to 30 entries). Open it from the notch card; optional Super+Shift+V or Ctrl+Alt+V shortcuts can be enabled in Preferences. The shortcut is off by default. Click an entry to copy it again; history clears on logout or extension disable. Clipboard recording can be paused in Preferences.
 - Screen lock and confirmed suspend controls
 
 ## Install from a checkout

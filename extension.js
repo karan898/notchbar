@@ -14,10 +14,16 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 const NOTCH_WIDTH = 196;
 const NOTCH_HEIGHT = 28;
 const CARD_HEIGHT = 510;
+const SCROLL_THRESHOLD = 1.5;      // touchpad scroll needed for one track skip
+const SCROLL_COOLDOWN_US = 400000; // minimum gap between skips
 
 export default class NotchBarExtension extends Extension {
     enable() {
         this._enabled = true;
+        this._lastNotchArtUrl = null;
+        this._manualPlayerSelection = false;
+        this._scrollAccum = 0;
+        this._lastScrollSkip = 0;
         this._preferredPlayer = null;
         this._playerNames = [];
         this._settings = this.getSettings();
@@ -35,10 +41,12 @@ export default class NotchBarExtension extends Extension {
         });
         this._installToggleKeybinding();
         this._installClipboardKeybinding();
-        this._clipboardPollTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
-            this._pollClipboard();
-            return GLib.SOURCE_CONTINUE;
+        this._selection = global.display.get_selection();
+        this._selectionChangedId = this._selection.connect('owner-changed', (_sel, selectionType) => {
+            if (selectionType === Meta.SelectionType.SELECTION_CLIPBOARD)
+                this._pollClipboard();
         });
+        this._pollClipboard();
         this._mixerControl = getMixerControl();
         this._mixerDefaultSinkId = this._mixerControl.connect('default-sink-changed', () => this._syncVolumeSlider());
         this._volumeSinkSignals = [];
@@ -97,15 +105,7 @@ export default class NotchBarExtension extends Extension {
             }
             return Clutter.EVENT_PROPAGATE;
         });
-        this._notch.connect('scroll-event', (_actor, event) => {
-            if (event.get_scroll_direction() === Clutter.ScrollDirection.UP)
-                this._callPlayer('Next');
-            else if (event.get_scroll_direction() === Clutter.ScrollDirection.DOWN)
-                this._callPlayer('Previous');
-            else
-                return Clutter.EVENT_PROPAGATE;
-            return Clutter.EVENT_STOP;
-        });
+        this._notch.connect('scroll-event', (_actor, event) => this._onNotchScroll(event));
 
         this._centerBox = Main.panel._centerBox;
         this._centerBox.insert_child_at_index(this._notch, 0);
@@ -135,20 +135,97 @@ export default class NotchBarExtension extends Extension {
             });
             return GLib.SOURCE_REMOVE;
         });
-        this._mediaPollTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
-            this._checkMediaPlayback();
-            return GLib.SOURCE_CONTINUE;
-        });
-        this._waveTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 110, () => {
-            this._animateWaveform();
-            return GLib.SOURCE_CONTINUE;
-        });
+        this._subscribeMediaSignals();
+
         this._checkMediaPlayback();
         this._refreshBattery();
         this._batteryTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 120, () => {
             this._refreshBattery();
             return GLib.SOURCE_CONTINUE;
         });
+    }
+
+    _onNotchScroll(event) {
+        const direction = event.get_scroll_direction();
+        let step = 0;
+        if (direction === Clutter.ScrollDirection.UP) {
+            step = 1;
+        } else if (direction === Clutter.ScrollDirection.DOWN) {
+            step = -1;
+        } else if (direction === Clutter.ScrollDirection.SMOOTH) {
+            const [, dy] = event.get_scroll_delta();
+            this._scrollAccum -= dy;
+            if (Math.abs(this._scrollAccum) < SCROLL_THRESHOLD)
+                return Clutter.EVENT_STOP;
+            step = Math.sign(this._scrollAccum);
+            this._scrollAccum = 0;
+        } else {
+            return Clutter.EVENT_PROPAGATE;
+        }
+        const now = GLib.get_monotonic_time();
+        if (now - this._lastScrollSkip < SCROLL_COOLDOWN_US)
+            return Clutter.EVENT_STOP;
+        this._lastScrollSkip = now;
+        this._callPlayer(step > 0 ? 'Next' : 'Previous');
+        return Clutter.EVENT_STOP;
+    }
+
+    _subscribeMediaSignals() {
+        const bus = Gio.DBus.session;
+        this._mediaSignalIds = [
+            bus.signal_subscribe(null, 'org.freedesktop.DBus.Properties', 'PropertiesChanged',
+                '/org/mpris/MediaPlayer2', 'org.mpris.MediaPlayer2.Player',
+                Gio.DBusSignalFlags.NONE, () => this._scheduleMediaCheck()),
+            bus.signal_subscribe('org.freedesktop.DBus', 'org.freedesktop.DBus', 'NameOwnerChanged',
+                '/org/freedesktop/DBus', null, Gio.DBusSignalFlags.NONE,
+                (_conn, _sender, _path, _iface, _signal, params) => {
+                    const [name] = params.deep_unpack();
+                    if (name.startsWith('org.mpris.MediaPlayer2.'))
+                        this._scheduleMediaCheck();
+                }),
+        ];
+    }
+
+    _scheduleMediaCheck() {
+        if (this._mediaCheckTimer || !this._enabled)
+            return;
+        this._mediaCheckTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
+            this._mediaCheckTimer = null;
+            this._checkMediaPlayback();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // The playback position doesn't emit signals, so poll only while the card is open.
+    _startMediaProgressPoll() {
+        if (this._mediaPollTimer)
+            return;
+        this._mediaPollTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+            this._checkMediaPlayback();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _stopMediaProgressPoll() {
+        if (this._mediaPollTimer) {
+            GLib.Source.remove(this._mediaPollTimer);
+            this._mediaPollTimer = null;
+        }
+    }
+
+    _monitorGeometry() {
+        const m = Main.layoutManager.primaryMonitor;
+        return m ?? { x: 0, y: 0, width: global.stage.get_width(), height: global.stage.get_height() };
+    }
+
+    _launchApp(desktopId, label) {
+        const app = Shell.AppSystem.get_default().lookup_app(desktopId);
+        if (!app) {
+            Main.notifyError(`${label} is not installed`, `Could not find ${desktopId}.`);
+            return;
+        }
+        this._removeCard();
+        app.activate();
     }
 
     _checkMediaPlayback() {
@@ -205,6 +282,8 @@ export default class NotchBarExtension extends Extension {
                                 remaining--;
                                 if (remaining === 0 && this._enabled) {
                                     const preferred = states.find(item => item.player === this._preferredPlayer);
+                                    if (this._manualPlayerSelection && !preferred)
+                                        this._manualPlayerSelection = false;
                                     const current = (this._manualPlayerSelection ? preferred : null) ??
                                         states.find(item => item.status === 'Playing') ?? preferred ?? states[0];
                                     if (current)
@@ -246,8 +325,8 @@ export default class NotchBarExtension extends Extension {
         if (status === 'Playing' && this._currentTrack.artUrl && this._lastNotchArtUrl !== this._currentTrack.artUrl) {
             this._lastNotchArtUrl = this._currentTrack.artUrl;
             this._setArtwork(this._notchArtwork, this._currentTrack.artUrl, 16);
-        } else if (!this._currentTrack.artUrl) {
-            this._lastNotchArtUrl = null;
+        } else if (!this._currentTrack.artUrl && this._lastNotchArtUrl !== '') {
+            this._lastNotchArtUrl = '';
             this._notchArtwork.set_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 16 }));
         }
         if (this._trackTitle) {
@@ -383,6 +462,9 @@ export default class NotchBarExtension extends Extension {
             this._syncOutsideClickHandler();
         } else if (key === 'focus-duration') {
             this._refreshFocusButton();
+        } else if (key === 'reduce-motion' && this._mediaPlaying && !this._waveTimer) {
+            this._waveTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 110,
+                () => this._animateWaveform());
         } else if (key === 'appearance' || key === 'compact-mode') {
             this._applyAppearance();
         } else if (key === 'toggle-panel') {
@@ -391,6 +473,12 @@ export default class NotchBarExtension extends Extension {
         } else if (key === 'clipboard-history-shortcut') {
             Main.wm.removeKeybinding('clipboard-history-shortcut');
             this._installClipboardKeybinding();
+        } else if (key === 'clipboard-recording') {
+            if (!this._settings.get_boolean('clipboard-recording')) {
+                this._clipboardItems = [];
+                this._clipboardLastText = null;
+                this._refreshClipboardPanel();
+            }
         }
     }
 
@@ -405,12 +493,13 @@ export default class NotchBarExtension extends Extension {
     }
 
     _pollClipboard() {
-        if (!this._clipboard || this._clipboardReadPending)
+        if (!this._clipboard || this._clipboardReadPending || !this._settings?.get_boolean('clipboard-recording'))
             return;
         this._clipboardReadPending = true;
         this._clipboard.get_text(St.ClipboardType.CLIPBOARD, (_clipboard, text) => {
             this._clipboardReadPending = false;
-            if (!this._enabled || typeof text !== 'string' || !text.trim() || text === this._clipboardLastText)
+            if (!this._enabled || !this._settings?.get_boolean('clipboard-recording') ||
+                typeof text !== 'string' || !text.trim() || text === this._clipboardLastText)
                 return;
             this._clipboardLastText = text;
             if (text.length > 100_000)
@@ -445,8 +534,9 @@ export default class NotchBarExtension extends Extension {
             vertical: true, reactive: true, can_focus: true,
             style: 'background-color: rgba(5,7,11,0.94); border: 1px solid rgba(255,255,255,0.16); border-radius: 18px; padding: 14px; box-shadow: 0 12px 36px rgba(0,0,0,0.48);'
         });
-        const panelWidth = Math.min(380, global.stage.get_width() - 24);
-        this._clipboardPanel.set_size(panelWidth, Math.min(430, global.stage.get_height() - 48));
+        const mon = this._monitorGeometry();
+        const panelWidth = Math.min(380, mon.width - 24);
+        this._clipboardPanel.set_size(panelWidth, Math.min(430, mon.height - 48));
         const header = new St.BoxLayout({ vertical: false, style: 'spacing: 8px; margin-bottom: 8px;' });
         const title = new St.Label({ text: 'Clipboard history', x_expand: true,
             style: 'font-size: 15px; font-weight: 700; color: #f2f4f8;' });
@@ -469,8 +559,8 @@ export default class NotchBarExtension extends Extension {
             style: 'min-height: 80px;', child: this._clipboardList });
         this._clipboardPanel.add_child(scroll);
         Main.layoutManager.addTopChrome(this._clipboardPanel, { affectsStruts: false, trackFullscreen: true });
-        const x = Math.round((global.stage.get_width() - panelWidth) / 2);
-        this._clipboardPanel.set_position(Math.max(8, x), 42);
+        const x = Math.round(mon.x + (mon.width - panelWidth) / 2);
+        this._clipboardPanel.set_position(Math.max(mon.x + 8, x), mon.y + 42);
         this._refreshClipboardPanel();
         this._clipboardPanel.grab_key_focus();
         this._clipboardPanel.connect('key-press-event', (_actor, event) => {
@@ -543,8 +633,9 @@ export default class NotchBarExtension extends Extension {
             vertical: true, reactive: true, can_focus: true,
             style: 'background-color: rgba(5,7,11,0.94); border: 1px solid rgba(255,255,255,0.16); border-radius: 18px; padding: 14px; box-shadow: 0 12px 36px rgba(0,0,0,0.48);'
         });
-        const panelWidth = Math.min(400, global.stage.get_width() - 24);
-        this._notificationPanel.set_size(panelWidth, Math.min(480, global.stage.get_height() - 48));
+        const mon = this._monitorGeometry();
+        const panelWidth = Math.min(400, mon.width - 24);
+        this._notificationPanel.set_size(panelWidth, Math.min(480, mon.height - 48));
         const header = new St.BoxLayout({ vertical: false, style: 'spacing: 8px; margin-bottom: 8px;' });
         header.add_child(new St.Label({ text: 'Notifications', x_expand: true,
             style: 'font-size: 15px; font-weight: 700; color: #f2f4f8;' }));
@@ -563,8 +654,7 @@ export default class NotchBarExtension extends Extension {
         this._notificationPanel.add_child(scroll);
         Main.layoutManager.addTopChrome(this._notificationPanel, { affectsStruts: false, trackFullscreen: true });
         this._notificationPanel.set_position(
-            Math.max(8, Math.round((global.stage.get_width() - panelWidth) / 2)), 42
-        );
+            Math.max(mon.x + 8, Math.round(mon.x + (mon.width - panelWidth) / 2)), mon.y + 42);
 
         this._notificationSources = new Map();
         this._notificationSourceAddedId = Main.messageTray.connect('source-added', (_tray, source) => {
@@ -836,13 +926,9 @@ export default class NotchBarExtension extends Extension {
                 : 'Add calendars or holidays in GNOME Calendar to see them here';
             this._eventsList.add_child(new St.Label({ text: emptyText, style: 'color: #aeb3c0; font-size: 11px; margin-top: 5px;' }));
             if (!hasCalendars) {
-                this._eventsList.add_child(this._makeButton('Open GNOME Calendar', 150, () => {
-                    try {
-                        Gio.Subprocess.new(['gnome-calendar'], Gio.SubprocessFlags.NONE);
-                    } catch (error) {
-                        Main.notifyError('Could not open GNOME Calendar', error.message);
-                    }
-                }, 'background-color: rgba(255,255,255,0.07); border-radius: 9px; color: #c5cad4; margin-top: 7px;'));
+                this._eventsList.add_child(this._makeButton('Open GNOME Calendar', 150,
+                    () => this._launchApp('org.gnome.Calendar.desktop', 'GNOME Calendar'),
+                    'background-color: rgba(255,255,255,0.07); border-radius: 9px; color: #c5cad4; margin-top: 7px;'));
             }
             return;
         }
@@ -989,14 +1075,23 @@ export default class NotchBarExtension extends Extension {
             return;
         this._mediaPlaying = playing;
         this._waveform.visible = playing;
+        if (playing && !this._waveTimer) {
+            this._waveTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 110, () => this._animateWaveform());
+        } else if (!playing && this._waveTimer) {
+            GLib.Source.remove(this._waveTimer);
+            this._waveTimer = null;
+        }
     }
 
     _animateWaveform() {
-        if (!this._mediaPlaying || !this._waveBars)
-            return GLib.SOURCE_CONTINUE;
+        if (!this._mediaPlaying || !this._waveBars) {
+            this._waveTimer = null;
+            return GLib.SOURCE_REMOVE;
+        }
         if (this._settings.get_boolean('reduce-motion')) {
             this._waveBars.forEach(bar => bar.set_size(3, 6));
-            return GLib.SOURCE_CONTINUE;
+            this._waveTimer = null;   // static bars: no timer needed
+            return GLib.SOURCE_REMOVE;
         }
         const t = GLib.get_monotonic_time() / 1000000;
         this._waveBars.forEach((bar, index) => {
@@ -1015,7 +1110,7 @@ export default class NotchBarExtension extends Extension {
             const selected = GLib.DateTime.new_local(
                 this._calendarYear, this._calendarMonth, this._selectedDay, 12, 0, 0
             );
-            this._cardDate.set_text(selected.format('%A, %B %e'));
+            this._cardDate.set_text(selected.format('%A, %B %-e'));
         }
     }
 
@@ -1123,7 +1218,7 @@ export default class NotchBarExtension extends Extension {
             y_expand: true,
             enable_mouse_scrolling: true,
             hscrollbar_policy: St.PolicyType.NEVER,
-            vscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.EXTERNAL,
             child: this._calendarColumn,
         });
         this._card.add_child(this._calendarScroll);
@@ -1205,13 +1300,9 @@ export default class NotchBarExtension extends Extension {
             this._volumeSink.push_volume();
         });
         audioRow.add_child(this._volumeSlider);
-        audioRow.add_child(this._makeButton('Output', 58, () => {
-            const outputMenu = Main.panel.statusArea.quickSettings?._volume?._output?.menu;
-            if (outputMenu)
-                outputMenu.open();
-            else
-                Gio.Subprocess.new(['gnome-control-center', 'sound'], Gio.SubprocessFlags.NONE);
-        }, 'background-color: rgba(255,255,255,0.07); border-radius: 9px; color: #c5cad4;'));
+        audioRow.add_child(this._makeButton('Output', 58,
+            () => this._launchApp('gnome-sound-panel.desktop', 'GNOME Sound settings'),
+         'background-color: rgba(255,255,255,0.07); border-radius: 9px; color: #c5cad4;'));
         this._mediaPanel.add_child(audioRow);
         const queueButton = this._makeButton('Queue', 62, () => this._toggleQueue(),
             'background-color: rgba(255,255,255,0.07); border-radius: 9px; color: #c5cad4; margin-top: 6px;');
@@ -1223,6 +1314,7 @@ export default class NotchBarExtension extends Extension {
         this._refreshClock();
         this._renderCalendar();
         this._checkMediaPlayback();
+        this._startMediaProgressPoll();
 
         if (this._settings.get_boolean('dismiss-on-outside-click')) {
             this._backdrop = new St.Widget({
@@ -1315,7 +1407,9 @@ export default class NotchBarExtension extends Extension {
         this._calendarEvents = this._eventSource?.getEvents(rangeBegin, rangeEnd) ?? [];
         const eventDays = this._getCalendarEventDays();
         const daysInMonth = monthEnd.get_day_of_month();
-        const offset = monthStart.get_day_of_week() - 1;
+        // Shell.util_get_week_start(): 0 = Sunday ... 6 = Saturday, from the user's locale.
+        const weekStart = Shell.util_get_week_start();
+        const offset = ((monthStart.get_day_of_week() % 7) - weekStart + 7) % 7;
 
         const header = new St.BoxLayout({ vertical: false, y_align: Clutter.ActorAlign.CENTER });
         header.add_child(this._makeButton('‹', 34, () => this._shiftMonth(-1),
@@ -1335,7 +1429,9 @@ export default class NotchBarExtension extends Extension {
         const compact = this._settings.get_boolean('compact-mode');
         const cellWidth = Math.max(32, Math.floor((this._card.get_width() - (compact ? 28 : 44) - 168 - 22 - 20 - 16) / 7));
         const weekdays = new St.BoxLayout({ vertical: false, style: 'margin-top: 8px; margin-bottom: 3px;' });
-        for (const dayName of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) {
+        for (let i = 0; i < 7; i++) {
+            // 2024-01-07 was a Sunday, so day 7 + n is weekday n with 0 = Sunday.
+            const dayName = GLib.DateTime.new_local(2024, 1, 7 + ((weekStart + i) % 7), 12, 0, 0).format('%a');
             weekdays.add_child(new St.Label({
                 text: dayName,
                 x_align: Clutter.ActorAlign.CENTER,
@@ -1469,10 +1565,11 @@ export default class NotchBarExtension extends Extension {
     }
 
     _positionNotch() {
-        const monitor = Main.layoutManager.primaryMonitor;
-        if (!monitor || !this._notch)
+        if (!this._notch)
             return;
-
+        this._closeClipboardHistory();
+        this._closeNotifications();
+        this._backdrop?.set_size(global.stage.get_width(), global.stage.get_height());
         this._positionCard();
     }
 
@@ -1504,6 +1601,7 @@ export default class NotchBarExtension extends Extension {
             this._sleepConfirmTimer = null;
         }
         this._sleepButtonArmed = false;
+        this._stopMediaProgressPoll();
         if (this._backdrop) {
             Main.layoutManager.removeChrome(this._backdrop);
             this._backdrop.destroy();
@@ -1552,12 +1650,13 @@ export default class NotchBarExtension extends Extension {
 
     disable() {
         this._enabled = false;
-        for (const timer of [this._clockTimer, this._mediaPollTimer, this._waveTimer, this._sleepConfirmTimer, this._batteryTimer, this._focusTimerId, this._clipboardPollTimer]) {
+        for (const timer of [this._clockTimer, this._mediaPollTimer, this._mediaCheckTimer, this._waveTimer, this._sleepConfirmTimer, this._batteryTimer, this._focusTimerId]) {
             if (timer)
                 GLib.Source.remove(timer);
         }
         this._clockTimer = null;
         this._mediaPollTimer = null;
+        this._mediaCheckTimer = null;
         this._waveTimer = null;
         this._sleepConfirmTimer = null;
         this._batteryTimer = null;
@@ -1567,8 +1666,18 @@ export default class NotchBarExtension extends Extension {
         this._focusPaused = false;
         this._focusSessionDuration = null;
         this._clipboardItems = [];
+        for (const id of this._mediaSignalIds ?? [])
+            Gio.DBus.session.signal_unsubscribe(id);
+        this._mediaSignalIds = [];
+        if (this._selection && this._selectionChangedId)
+            this._selection.disconnect(this._selectionChangedId);
+        this._selectionChangedId = null;
+        this._selection = null;
+        this._lastNotchArtUrl = null;
+        this._manualPlayerSelection = false;
+        this._scrollAccum = 0;
+        this._lastScrollSkip = 0;
         this._clipboardLastText = null;
-        this._clipboardPollTimer = null;
         Main.wm.removeKeybinding('toggle-panel');
         Main.wm.removeKeybinding('clipboard-history-shortcut');
         if (this._settingsChangedId) {
@@ -1621,5 +1730,6 @@ export default class NotchBarExtension extends Extension {
         this._centerBox = null;
         this._settings = null;
         this._notificationSettings = null;
+        this._mediaPollTimer = null;
     }
 }

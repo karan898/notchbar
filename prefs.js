@@ -28,26 +28,21 @@ export default class NotchBarPreferences extends ExtensionPreferences {
         });
         appearance.add(clockRow);
 
-        const accentRow = new Adw.ComboRow({
+        this._addChoice(appearance, {
             title: 'Accent color',
-            model: Gtk.StringList.new(ACCENTS.map(([name]) => name)),
+            labels: ACCENTS.map(([name]) => name),
+            values: ACCENTS.map(([, color]) => color),
+            get: () => settings.get_string('accent-color'),
+            set: value => settings.set_string('accent-color', value),
         });
-        const savedAccent = settings.get_string('accent-color');
-        accentRow.selected = Math.max(0, ACCENTS.findIndex(([, color]) => color === savedAccent));
-        accentRow.connect('notify::selected', () => {
-            settings.set_string('accent-color', ACCENTS[accentRow.selected][1]);
-        });
-        appearance.add(accentRow);
-
-        const widthRow = new Adw.ComboRow({
+        this._addChoice(appearance, {
             title: 'Popup width',
-            model: Gtk.StringList.new(['540 px', '580 px', '620 px']),
+            labels: ['540 px', '580 px', '620 px'],
+            values: [540, 580, 620],
+            get: () => settings.get_int('card-width'),
+            set: value => settings.set_int('card-width', value),
+            describe: v => `${v} px`,
         });
-        widthRow.selected = Math.max(0, [540, 580, 620].indexOf(settings.get_int('card-width')));
-        widthRow.connect('notify::selected', () => {
-            settings.set_int('card-width', [540, 580, 620][widthRow.selected]);
-        });
-        appearance.add(widthRow);
 
         const themeRow = new Adw.ComboRow({
             title: 'Theme',
@@ -68,55 +63,35 @@ export default class NotchBarPreferences extends ExtensionPreferences {
         this._addSwitch(behavior, settings, 'show-battery', 'Show battery status',
             'Show battery level and charging state when available.');
 
-        const focusValues = [15, 25, 45, 60];
-        const focusRow = new Adw.ComboRow({
+        const sameList = (a, b) => a.length === b.length && a.every((item, i) => item === b[i]);
+        this._addChoice(behavior, {
             title: 'Focus session length',
-            model: Gtk.StringList.new(focusValues.map(minutes => `${minutes} minutes`)),
+            labels: ['15 minutes', '25 minutes', '45 minutes', '60 minutes'],
+            values: [15, 25, 45, 60],
+            get: () => settings.get_int('focus-duration'),
+            set: value => settings.set_int('focus-duration', value),
+            describe: v => `${v} minutes`,
         });
-        focusRow.selected = Math.max(0, focusValues.indexOf(settings.get_int('focus-duration')));
-        focusRow.connect('notify::selected', () => {
-            settings.set_int('focus-duration', focusValues[focusRow.selected]);
-        });
-        behavior.add(focusRow);
-
-        const shortcutValues = [[], ['<Super><Alt>n'], ['<Super><Shift>n'], ['<Control><Alt>space']];
-        const shortcutLabels = ['Disabled', 'Super + Alt + N', 'Super + Shift + N', 'Ctrl + Alt + Space'];
-        const shortcutRow = new Adw.ComboRow({
+        this._addChoice(behavior, {
             title: 'Toggle panel shortcut',
-            model: Gtk.StringList.new(shortcutLabels),
+            labels: ['Disabled', 'Super + Alt + N', 'Super + Shift + N', 'Ctrl + Alt + Space'],
+            values: [[], ['<Super><Alt>n'], ['<Super><Shift>n'], ['<Control><Alt>space']],
+            get: () => settings.get_strv('toggle-panel'),
+            set: value => settings.set_strv('toggle-panel', value),
+            same: sameList,
+            describe: v => v.join(', ') || 'Disabled',
         });
-        const currentShortcut = settings.get_strv('toggle-panel');
-        shortcutRow.selected = Math.max(0, shortcutValues.findIndex(value =>
-            value.length === currentShortcut.length && value.every((item, index) => item === currentShortcut[index])));
-        shortcutRow.connect('notify::selected', () => {
-            settings.set_strv('toggle-panel', shortcutValues[shortcutRow.selected]);
-        });
-        behavior.add(shortcutRow);
-
-        const clipboardShortcuts = [
-            [],
-            ['<Super><Shift>v'],
-            ['<Super>v'],
-            ['<Super>v', '<Super><Shift>v'],
-        ];
-        const clipboardLabels = [
-            'Disabled',
-            'Super + Shift + V (alternate Mac-style)',
-            'Super + V (Windows / Command key)',
-            'Super + V and Super + Shift + V',
-        ];
-        const clipboardRow = new Adw.ComboRow({
+        this._addSwitch(behavior, settings, 'clipboard-recording', 'Record clipboard history',
+            'Turn off to pause recording, for example while using a password manager. Pausing clears the current history.');
+        this._addChoice(behavior, {
             title: 'Clipboard history shortcut',
-            model: Gtk.StringList.new(clipboardLabels),
+            labels: ['Disabled', 'Super + Shift + V', 'Ctrl + Alt + V'],
+            values: [[], ['<Super><Shift>v'], ['<Control><Alt>v']],
+            get: () => settings.get_strv('clipboard-history-shortcut'),
+            set: value => settings.set_strv('clipboard-history-shortcut', value),
+            same: sameList,
+            describe: v => v.join(', ') || 'Disabled',
         });
-        const currentClipboardShortcuts = settings.get_strv('clipboard-history-shortcut');
-        clipboardRow.selected = Math.max(0, clipboardShortcuts.findIndex(value =>
-            value.length === currentClipboardShortcuts.length &&
-            value.every((item, index) => item === currentClipboardShortcuts[index])));
-        clipboardRow.connect('notify::selected', () => {
-            settings.set_strv('clipboard-history-shortcut', clipboardShortcuts[clipboardRow.selected]);
-        });
-        behavior.add(clipboardRow);
 
         page.add(appearance);
         page.add(behavior);
@@ -127,6 +102,22 @@ export default class NotchBarPreferences extends ExtensionPreferences {
         const row = new Adw.SwitchRow({ title, subtitle });
         row.active = settings.get_boolean(key);
         row.connect('notify::active', () => settings.set_boolean(key, row.active));
+        group.add(row);
+    }
+
+    _addChoice(group, { title, labels, values, get, set, same = (a, b) => a === b, describe = v => String(v) }) {
+        const current = get();
+        const items = [...labels];
+        const choices = [...values];
+        let index = choices.findIndex(v => same(v, current));
+        if (index < 0) {
+            items.push(`Current: ${describe(current)}`);
+            choices.push(current);
+            index = choices.length - 1;
+        }
+        const row = new Adw.ComboRow({ title, model: Gtk.StringList.new(items) });
+        row.selected = index;
+        row.connect('notify::selected', () => set(choices[row.selected]));
         group.add(row);
     }
 }
