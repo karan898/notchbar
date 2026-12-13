@@ -13,7 +13,7 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const NOTCH_WIDTH = 196;
 const NOTCH_HEIGHT = 28;
-const CARD_HEIGHT = 470;
+const CARD_HEIGHT = 510;
 
 export default class NotchBarExtension extends Extension {
     enable() {
@@ -831,7 +831,7 @@ export default class NotchBarExtension extends Extension {
         const background = highContrast ? 'rgba(0,0,0,0.98)' : 'rgba(8,10,14,0.84)';
         const border = highContrast ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.16)';
         const padding = compact ? 14 : 22;
-        const height = compact ? 420 : CARD_HEIGHT;
+        const height = compact ? 460 : CARD_HEIGHT;
         this._card.set_size(this._cardWidth, height);
         this._card.set_style(`background-color: ${background}; border: 1px solid ${border}; border-radius: 22px; padding: ${padding}px; box-shadow: 0 12px 36px rgba(0,0,0,0.42);`);
     }
