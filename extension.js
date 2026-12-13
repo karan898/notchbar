@@ -698,9 +698,18 @@ export default class NotchBarExtension extends Extension {
         this._calendarColumn = new St.BoxLayout({
             vertical: true,
             x_expand: true,
+            y_expand: true,
             style: 'padding-left: 20px;'
         });
-        this._card.add_child(this._calendarColumn);
+        this._calendarScroll = new St.ScrollView({
+            x_expand: true,
+            y_expand: true,
+            enable_mouse_scrolling: true,
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            child: this._calendarColumn,
+        });
+        this._card.add_child(this._calendarScroll);
         this._eventSource = new DBusEventSource();
         this._eventChangedId = this._eventSource.connect('changed', () => this._updateUpcomingEvents());
         this._eventsList = new St.BoxLayout({ vertical: true });
@@ -832,8 +841,11 @@ export default class NotchBarExtension extends Extension {
         const border = highContrast ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.16)';
         const padding = compact ? 14 : 22;
         const height = compact ? 460 : CARD_HEIGHT;
-        this._card.set_size(this._cardWidth, height);
+        const width = Math.max(320, Math.min(this._cardWidth, global.stage.get_width() - 24));
+        const availableHeight = Math.max(300, global.stage.get_height() - 48);
+        this._card.set_size(width, Math.min(height, availableHeight));
         this._card.set_style(`background-color: ${background}; border: 1px solid ${border}; border-radius: 22px; padding: ${padding}px; box-shadow: 0 12px 36px rgba(0,0,0,0.42);`);
+        this._positionCard();
     }
 
     _syncOutsideClickHandler() {
@@ -1004,8 +1016,9 @@ export default class NotchBarExtension extends Extension {
         const [notchX, notchY] = this._notch.get_transformed_position();
         const notchWidth = this._notch.get_width();
         const stageWidth = global.stage.get_width();
-        const desiredX = notchX + (notchWidth - this._cardWidth) / 2;
-        const x = Math.max(12, Math.min(stageWidth - this._cardWidth - 12, desiredX));
+        const cardWidth = this._card.get_width() || this._cardWidth;
+        const desiredX = notchX + (notchWidth - cardWidth) / 2;
+        const x = Math.max(8, Math.min(stageWidth - cardWidth - 8, desiredX));
         const desiredY = notchY + this._notch.get_height() + 8;
         const stageHeight = global.stage.get_height();
         const y = Math.min(desiredY, Math.max(8, stageHeight - this._card.get_height() - 8));
@@ -1040,6 +1053,7 @@ export default class NotchBarExtension extends Extension {
         this._playPauseButton = null;
         this._playerSelectButton = null;
         this._mediaPanel = null;
+        this._calendarScroll = null;
         this._queueList = null;
         this._volumeSlider = null;
         this._volumeSink = null;

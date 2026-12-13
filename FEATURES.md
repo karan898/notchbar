@@ -27,7 +27,8 @@ Keep this as the project’s feature backlog. Check an item only after its imple
 - [x] Clear feedback when the active player does not support a requested control
 - [x] Queue details when exposed by the active MPRIS player
 - [x] In-card audio output-device picker, with GNOME Sound settings fallback
-- [ ] Further responsive layout and theme-contrast refinements
+- [x] Adaptive popup sizing and scrolling for short or narrow screens
+- [ ] Verify high-contrast readability across Shell and GTK themes
 
 ## Release checklist
 
