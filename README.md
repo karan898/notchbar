@@ -10,7 +10,7 @@ NotchBar is a standalone GNOME Shell extension. Media activity and controls use 
 - GNOME Shell 50 is the only declared supported version; other versions have not been tested.
 - The popup has preferences for clock format, accent color, width, reduced motion, outside-click dismissal, battery visibility, and focus-session length.
 - Release checklist and remaining work are in [FEATURES.md](FEATURES.md).
-- [NotchBar 1.0.0 is released on GitHub](https://github.com/karan898/notchbar/releases/tag/v1.0.0), with an install ZIP attached. Submission to extensions.gnome.org is still pending maintainer sign-in and review.
+- [NotchBar 1.0.0 is released on GitHub](https://github.com/karan898/notchbar/releases/tag/v1.0.0), with an install ZIP attached. It is also [submitted to GNOME Extensions](https://extensions.gnome.org/extension/12340/notchbar/) and awaiting review.
 
 ## Features
 

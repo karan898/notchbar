@@ -37,4 +37,4 @@ Keep this as the project’s feature backlog. Check an item only after its imple
 - [ ] Add translations and screenshots
 - [ ] Check compatibility beyond GNOME 50
 - [ ] Review install, disable, cleanup, and error paths on a clean GNOME 50 profile
-- [ ] Submit to extensions.gnome.org for review (requires maintainer sign-in and Terms of Service acceptance)
+- [x] Submit to extensions.gnome.org for review — submitted as extension #12340; [review status](https://extensions.gnome.org/review/79939) is unreviewed
