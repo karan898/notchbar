@@ -29,6 +29,7 @@ export default class NotchBarExtension extends Extension {
             this._settingsChanged(key);
         });
         this._installToggleKeybinding();
+        this._installClipboardKeybinding();
         this._mixerControl = getMixerControl();
         this._mixerDefaultSinkId = this._mixerControl.connect('default-sink-changed', () => this._syncVolumeSlider());
         this._notch = new St.Button({
@@ -363,12 +364,29 @@ export default class NotchBarExtension extends Extension {
         } else if (key === 'toggle-panel') {
             Main.wm.removeKeybinding('toggle-panel');
             this._installToggleKeybinding();
+        } else if (key === 'clipboard-history-shortcut') {
+            Main.wm.removeKeybinding('clipboard-history-shortcut');
+            this._installClipboardKeybinding();
         }
     }
 
     _installToggleKeybinding() {
         Main.wm.addKeybinding('toggle-panel', this._settings, Meta.KeyBindingFlags.NONE,
             Shell.ActionMode.ALL, () => this._toggleCard());
+    }
+
+    _installClipboardKeybinding() {
+        Main.wm.addKeybinding('clipboard-history-shortcut', this._settings,
+            Meta.KeyBindingFlags.NONE, Shell.ActionMode.ALL, () => {
+                if (this._card)
+                    this._removeCard();
+                const indicator = Main.panel.statusArea.clipboardIndicator;
+                if (indicator?.menu?.toggle)
+                    indicator.menu.toggle();
+                else
+                    Main.notify('Clipboard history unavailable',
+                        'Enable GNOME Clipboard Indicator to use clipboard history.');
+            });
     }
 
     _syncVolumeSlider() {
@@ -1089,6 +1107,7 @@ export default class NotchBarExtension extends Extension {
         this._focusPaused = false;
         this._focusSessionDuration = null;
         Main.wm.removeKeybinding('toggle-panel');
+        Main.wm.removeKeybinding('clipboard-history-shortcut');
         if (this._settingsChangedId) {
             this._settings.disconnect(this._settingsChangedId);
             this._settingsChangedId = null;

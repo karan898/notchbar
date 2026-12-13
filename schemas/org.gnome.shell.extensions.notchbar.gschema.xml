@@ -53,5 +53,10 @@
       <summary>Toggle NotchBar</summary>
       <description>Keyboard shortcut that opens or closes the NotchBar panel.</description>
     </key>
+    <key name="clipboard-history-shortcut" type="as">
+      <default>['&lt;Super&gt;v', '&lt;Super&gt;&lt;Shift&gt;v']</default>
+      <summary>Open clipboard history</summary>
+      <description>Shortcut for the installed GNOME Clipboard Indicator history.</description>
+    </key>
   </schema>
 </schemalist>

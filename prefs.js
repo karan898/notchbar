@@ -93,6 +93,31 @@ export default class NotchBarPreferences extends ExtensionPreferences {
         });
         behavior.add(shortcutRow);
 
+        const clipboardShortcuts = [
+            ['<Super>v', '<Super><Shift>v'],
+            ['<Super>v'],
+            ['<Super><Shift>v'],
+            [],
+        ];
+        const clipboardLabels = [
+            'Super + V and Super + Shift + V',
+            'Super + V (Windows / Command key)',
+            'Super + Shift + V (alternate Mac-style)',
+            'Disabled',
+        ];
+        const clipboardRow = new Adw.ComboRow({
+            title: 'Clipboard history shortcut',
+            model: Gtk.StringList.new(clipboardLabels),
+        });
+        const currentClipboardShortcuts = settings.get_strv('clipboard-history-shortcut');
+        clipboardRow.selected = Math.max(0, clipboardShortcuts.findIndex(value =>
+            value.length === currentClipboardShortcuts.length &&
+            value.every((item, index) => item === currentClipboardShortcuts[index])));
+        clipboardRow.connect('notify::selected', () => {
+            settings.set_strv('clipboard-history-shortcut', clipboardShortcuts[clipboardRow.selected]);
+        });
+        behavior.add(clipboardRow);
+
         page.add(appearance);
         page.add(behavior);
         window.add(page);
