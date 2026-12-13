@@ -23,7 +23,7 @@ Keep this as the project’s feature backlog. Check an item only after its imple
 - [x] Album thumbnail in the collapsed notch; middle-click toggles playback and scroll changes tracks
 - [x] Black-glass and high-contrast themes
 - [x] Compact layout preference
-- [x] Configurable Super+V / Super+Shift+V shortcut opens the installed Clipboard Indicator history
+- [x] Configurable Super+V / Super+Shift+V shortcut and in-card button open Clipboard Indicator history
 - [x] Album artwork in the expanded player card
 - [x] Clear feedback when the active player does not support a requested control
 - [x] Queue details when exposed by the active MPRIS player

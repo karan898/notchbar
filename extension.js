@@ -377,16 +377,23 @@ export default class NotchBarExtension extends Extension {
 
     _installClipboardKeybinding() {
         Main.wm.addKeybinding('clipboard-history-shortcut', this._settings,
-            Meta.KeyBindingFlags.NONE, Shell.ActionMode.ALL, () => {
-                if (this._card)
-                    this._removeCard();
-                const indicator = Main.panel.statusArea.clipboardIndicator;
-                if (indicator?.menu?.toggle)
-                    indicator.menu.toggle();
-                else
-                    Main.notify('Clipboard history unavailable',
-                        'Enable GNOME Clipboard Indicator to use clipboard history.');
-            });
+            Meta.KeyBindingFlags.NONE, Shell.ActionMode.ALL, () => this._openClipboardHistory());
+    }
+
+    _openClipboardHistory() {
+        if (this._card)
+            this._removeCard();
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 180, () => {
+            const indicator = Main.panel.statusArea.clipboardIndicator ??
+                Object.values(Main.panel.statusArea).find(item =>
+                    item?.constructor?.name === 'ClipboardIndicator');
+            if (indicator?.menu?.toggle)
+                indicator.menu.toggle();
+            else
+                Main.notify('Clipboard history unavailable',
+                    'Enable GNOME Clipboard Indicator to use clipboard history.');
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _syncVolumeSlider() {
@@ -688,6 +695,9 @@ export default class NotchBarExtension extends Extension {
                 return GLib.SOURCE_REMOVE;
             });
         }, 'background-color: rgba(255,255,255,0.06); border-radius: 12px; color: #c5cad4; margin-top: 8px;'));
+        clockColumn.add_child(this._makeButton('Clipboard history', 124,
+            () => this._openClipboardHistory(),
+            'background-color: rgba(255,255,255,0.06); border-radius: 12px; color: #c5cad4; margin-top: 8px;'));
         clockColumn.add_child(this._makeButton('Lock', 124, () => {
             if (Main.screenShield && typeof Main.screenShield.lock === 'function')
                 Main.screenShield.lock(true);
