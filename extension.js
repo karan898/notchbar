@@ -41,6 +41,7 @@ export default class NotchBarExtension extends Extension {
         });
         this._mixerControl = getMixerControl();
         this._mixerDefaultSinkId = this._mixerControl.connect('default-sink-changed', () => this._syncVolumeSlider());
+        this._volumeSinkSignals = [];
         this._notch = new St.Button({
             name: 'notchbar-indicator',
             reactive: true,
@@ -125,9 +126,14 @@ export default class NotchBarExtension extends Extension {
         );
         this._positionNotch();
         this._refreshClock();
-        this._clockTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 30, () => {
+        const secondsToNextMinute = 60 - new Date().getSeconds();
+        this._clockTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, secondsToNextMinute, () => {
             this._refreshClock();
-            return GLib.SOURCE_CONTINUE;
+            this._clockTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 60, () => {
+                this._refreshClock();
+                return GLib.SOURCE_CONTINUE;
+            });
+            return GLib.SOURCE_REMOVE;
         });
         this._mediaPollTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
             this._checkMediaPlayback();
@@ -159,10 +165,14 @@ export default class NotchBarExtension extends Extension {
             (connection, result) => {
                 try {
                     const names = connection.call_finish(result).deep_unpack()[0];
-                    const players = names.filter(name => name.startsWith('org.mpris.MediaPlayer2.'));
+                    if (!this._enabled)
+                        return;
+                    const players = names.filter(name => name.startsWith('org.mpris.MediaPlayer2.') &&
+                        !name.endsWith('.playerctld'));
                     this._playerNames = players;
                     if (players.length === 0) {
                         this._preferredPlayer = null;
+                        this._manualPlayerSelection = false;
                         this._setNowPlaying(null, 'Stopped', {});
                         return;
                     }
@@ -195,8 +205,8 @@ export default class NotchBarExtension extends Extension {
                                 remaining--;
                                 if (remaining === 0 && this._enabled) {
                                     const preferred = states.find(item => item.player === this._preferredPlayer);
-                                    const current = preferred ??
-                                        states.find(item => item.status === 'Playing') ?? states[0];
+                                    const current = (this._manualPlayerSelection ? preferred : null) ??
+                                        states.find(item => item.status === 'Playing') ?? preferred ?? states[0];
                                     if (current)
                                         this._preferredPlayer = current.player;
                                     this._setNowPlaying(current?.player ?? null,
@@ -233,15 +243,12 @@ export default class NotchBarExtension extends Extension {
             capabilities,
         };
         this._notchArtwork.visible = status === 'Playing';
-        if (status === 'Playing' && this._currentTrack.artUrl) {
-            try {
-                this._notchArtwork.set_child(new St.Icon({
-                    gicon: Gio.FileIcon.new(Gio.File.new_for_uri(this._currentTrack.artUrl)),
-                    icon_size: 18
-                }));
-            } catch (_error) {
-                this._notchArtwork.set_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 16 }));
-            }
+        if (status === 'Playing' && this._currentTrack.artUrl && this._lastNotchArtUrl !== this._currentTrack.artUrl) {
+            this._lastNotchArtUrl = this._currentTrack.artUrl;
+            this._setArtwork(this._notchArtwork, this._currentTrack.artUrl, 16);
+        } else if (!this._currentTrack.artUrl) {
+            this._lastNotchArtUrl = null;
+            this._notchArtwork.set_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 16 }));
         }
         if (this._trackTitle) {
             this._trackTitle.set_text(this._currentTrack.title ||
@@ -263,23 +270,31 @@ export default class NotchBarExtension extends Extension {
     _loadAlbumArt(uri) {
         if (!this._albumArt)
             return;
-        this._albumArtGeneration = (this._albumArtGeneration ?? 0) + 1;
-        const generation = this._albumArtGeneration;
+        if (this._lastAlbumArtUrl === uri)
+            return;
+        this._lastAlbumArtUrl = uri;
         if (!uri) {
             this._albumArt.set_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 26,
                 style: 'color: #aab3c2;' }));
             return;
         }
+        this._setArtwork(this._albumArt, uri, 26);
+    }
+
+    _setArtwork(container, uri, iconSize) {
+        if (!container || !uri)
+            return;
         try {
-            const icon = new St.Icon({
-                gicon: Gio.FileIcon.new(Gio.File.new_for_uri(uri)),
-                icon_size: 56,
-                style: 'border-radius: 8px;'
-            });
-            if (generation === this._albumArtGeneration && this._albumArt)
-                this._albumArt.set_child(icon);
+            const file = Gio.File.new_for_uri(uri);
+            if (file.is_native()) {
+                container.set_child(new St.Icon({ gicon: Gio.FileIcon.new(file), icon_size: iconSize,
+                    style: 'border-radius: 8px;' }));
+            } else {
+                container.set_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: iconSize,
+                    style: 'color: #aab3c2;' }));
+            }
         } catch (_error) {
-            this._albumArt.set_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 26 }));
+            container.set_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: iconSize }));
         }
     }
 
@@ -739,10 +754,27 @@ export default class NotchBarExtension extends Extension {
     _syncVolumeSlider() {
         if (!this._volumeSlider || !this._mixerControl)
             return;
+        for (const [sink, id] of this._volumeSinkSignals ?? [])
+            sink.disconnect(id);
+        this._volumeSinkSignals = [];
         const sink = this._mixerControl.get_default_sink();
         this._volumeSink = sink;
-        if (sink)
+        if (sink) {
+            for (const signal of ['notify::volume', 'notify::is-muted']) {
+                const id = sink.connect(signal, () => this._syncVolumeSliderValue());
+                this._volumeSinkSignals.push([sink, id]);
+            }
+            this._syncVolumeSliderValue();
+        }
+    }
+
+    _syncVolumeSliderValue() {
+        const sink = this._volumeSink;
+        if (sink && this._volumeSlider) {
+            this._updatingVolumeSlider = true;
             this._volumeSlider.value = sink.is_muted ? 0 : sink.volume / this._mixerControl.get_vol_max_norm();
+            this._updatingVolumeSlider = false;
+        }
     }
 
     _toggleQueue() {
@@ -843,10 +875,13 @@ export default class NotchBarExtension extends Extension {
                     return;
                 try {
                     const properties = connection.call_finish(result).deep_unpack()[0];
+                    if (properties.IsPresent && !this._unpack(properties.IsPresent)) {
+                        this._batteryLabel.hide();
+                        return;
+                    }
                     const percentage = Math.round(this._unpack(properties.Percentage));
                     const state = this._unpack(properties.State);
-                    const stateText = state === 1 ? 'Charging' : state === 4 ? 'Fully charged' :
-                        state === 5 || state === 6 ? 'Plugged in' : 'On battery';
+                    const stateText = state === 1 || state === 5 ? 'Charging' : state === 4 ? 'Fully charged' : 'On battery';
                     this._batteryLabel.set_text(`Battery ${percentage}% · ${stateText}`);
                     this._batteryLabel.show();
                 } catch (_error) {
@@ -867,7 +902,7 @@ export default class NotchBarExtension extends Extension {
         if (!this._doNotDisturbButton)
             return;
         const enabled = !this._notificationSettings.get_boolean('show-banners');
-        this._doNotDisturbButton.get_child().set_text(`Focus mode: ${enabled ? 'On' : 'Off'}`);
+        this._doNotDisturbButton.get_child().set_text(`Do Not Disturb: ${enabled ? 'On' : 'Off'}`);
     }
 
     _toggleFocusTimer() {
@@ -885,7 +920,8 @@ export default class NotchBarExtension extends Extension {
         const duration = Number.isFinite(savedRemaining) && savedRemaining > 0 ? savedRemaining :
             (Number.isFinite(configuredMinutes) && configuredMinutes > 0 ? configuredMinutes : 25) * 60;
         this._focusRemaining = duration;
-        this._focusSessionDuration = Math.ceil(duration / 60);
+        if (!Number.isFinite(this._focusSessionDuration) || this._focusSessionDuration <= 0)
+            this._focusSessionDuration = Math.ceil(duration / 60);
         this._focusPaused = false;
         this._focusEndTime = Math.floor(GLib.get_monotonic_time() / 1000000) + duration;
         this._focusTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
@@ -944,6 +980,7 @@ export default class NotchBarExtension extends Extension {
             return;
         const currentIndex = this._playerNames.indexOf(this._preferredPlayer);
         this._preferredPlayer = this._playerNames[(currentIndex + 1) % this._playerNames.length];
+        this._manualPlayerSelection = true;
         this._checkMediaPlayback();
     }
 
@@ -1057,7 +1094,7 @@ export default class NotchBarExtension extends Extension {
         this._sleepButton = this._makeButton('Sleep', 124, () => this._confirmSleep(),
             'background-color: rgba(255,255,255,0.06); border-radius: 12px; color: #c5cad4; margin-top: 8px;');
         clockColumn.add_child(this._sleepButton);
-        this._doNotDisturbButton = this._makeButton('Focus mode: Off', 124,
+        this._doNotDisturbButton = this._makeButton('Do Not Disturb: Off', 124,
             () => this._toggleDoNotDisturb(),
             'background-color: rgba(255,255,255,0.06); border-radius: 12px; color: #c5cad4; margin-top: 8px;');
         clockColumn.add_child(this._doNotDisturbButton);
@@ -1159,7 +1196,7 @@ export default class NotchBarExtension extends Extension {
         audioRow.add_child(new St.Icon({ icon_name: 'audio-volume-high-symbolic', icon_size: 14, style: 'color: #aeb6c4;' }));
         this._volumeSlider = new Slider(0);
         this._volumeSlider.connect('notify::value', () => {
-            if (!this._volumeSink)
+            if (!this._volumeSink || this._updatingVolumeSlider)
                 return;
             const volume = this._volumeSlider.value * this._mixerControl.get_vol_max_norm();
             this._volumeSink.volume = volume;
@@ -1225,10 +1262,15 @@ export default class NotchBarExtension extends Extension {
         const border = highContrast ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.16)';
         const padding = compact ? 14 : 22;
         const height = compact ? 460 : CARD_HEIGHT;
-        const width = Math.max(320, Math.min(this._cardWidth, global.stage.get_width() - 24));
-        const availableHeight = Math.max(300, global.stage.get_height() - 48);
+        const monitor = Main.layoutManager.primaryMonitor;
+        const monitorWidth = monitor?.width ?? global.stage.get_width();
+        const monitorHeight = monitor?.height ?? global.stage.get_height();
+        const width = Math.max(320, Math.min(this._cardWidth, monitorWidth - 24));
+        const availableHeight = Math.max(300, monitorHeight - 48);
         this._card.set_size(width, Math.min(height, availableHeight));
-        this._card.set_style(`background-color: ${background}; border: 1px solid ${border}; border-radius: 22px; padding: ${padding}px; box-shadow: 0 12px 36px rgba(0,0,0,0.42);`);
+        const glass = this._settings.get_string('appearance') === 'high-contrast'
+            ? `background-color: ${background};` : 'background-color: rgba(8,10,14,0.58); background-gradient-direction: vertical; background-gradient-start: rgba(0,0,0,0.88); background-gradient-end: rgba(8,10,14,0.62);';
+        this._card.set_style(`${glass} border: 1px solid ${border}; border-radius: 22px; padding: ${padding}px; box-shadow: 0 12px 36px rgba(0,0,0,0.42);`);
         this._positionCard();
     }
 
@@ -1290,13 +1332,15 @@ export default class NotchBarExtension extends Extension {
             'background-color: rgba(255,255,255,0.08); border-radius: 10px; color: #e9ebf2;'));
         this._calendarArea.add_child(header);
 
+        const compact = this._settings.get_boolean('compact-mode');
+        const cellWidth = Math.max(32, Math.floor((this._card.get_width() - (compact ? 28 : 44) - 168 - 22 - 20 - 16) / 7));
         const weekdays = new St.BoxLayout({ vertical: false, style: 'margin-top: 8px; margin-bottom: 3px;' });
         for (const dayName of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) {
             weekdays.add_child(new St.Label({
                 text: dayName,
                 x_align: Clutter.ActorAlign.CENTER,
                 y_align: Clutter.ActorAlign.CENTER,
-                style: 'color: #818898; font-size: 10px; font-weight: 600; width: 42px;'
+                style: `color: #818898; font-size: 10px; font-weight: 600; width: ${cellWidth}px;`
             }));
         }
         this._calendarArea.add_child(weekdays);
@@ -1310,7 +1354,7 @@ export default class NotchBarExtension extends Extension {
                 const day = cell - offset + 1;
                 if (day < 1 || day > daysInMonth) {
                     const blank = new St.Widget();
-                    blank.set_size(42, 30);
+                    blank.set_size(cellWidth, 30);
                     row.add_child(blank);
                     continue;
                 }
@@ -1327,12 +1371,12 @@ export default class NotchBarExtension extends Extension {
                 else if (isToday)
                     style = 'background-color: rgba(52,120,246,0.22); border-radius: 12px; color: #8db4ff;';
 
-                const dayButton = this._makeButton(String(dayNumber), 42, () => {
+                const dayButton = this._makeButton(String(dayNumber), cellWidth, () => {
                     this._selectedDay = day;
                     this._refreshClock();
                     this._renderCalendar();
                 }, style);
-                dayButton.set_size(42, 30);
+                dayButton.set_size(cellWidth, 30);
                 if (eventDays.has(`${this._calendarYear}-${this._calendarMonth}-${day}`)) {
                     const cellContent = new St.BoxLayout({ vertical: true, x_align: Clutter.ActorAlign.CENTER,
                         y_align: Clutter.ActorAlign.CENTER, style: 'spacing: 1px;' });
@@ -1438,13 +1482,16 @@ export default class NotchBarExtension extends Extension {
 
         const [notchX, notchY] = this._notch.get_transformed_position();
         const notchWidth = this._notch.get_width();
-        const stageWidth = global.stage.get_width();
+        const monitor = Main.layoutManager.primaryMonitor;
+        const monitorX = monitor?.x ?? 0;
+        const monitorY = monitor?.y ?? 0;
+        const stageWidth = monitor?.width ?? global.stage.get_width();
         const cardWidth = this._card.get_width() || this._cardWidth;
         const desiredX = notchX + (notchWidth - cardWidth) / 2;
-        const x = Math.max(8, Math.min(stageWidth - cardWidth - 8, desiredX));
+        const x = Math.max(monitorX + 8, Math.min(monitorX + stageWidth - cardWidth - 8, desiredX));
         const desiredY = notchY + this._notch.get_height() + 8;
-        const stageHeight = global.stage.get_height();
-        const y = Math.min(desiredY, Math.max(8, stageHeight - this._card.get_height() - 8));
+        const stageHeight = monitor?.height ?? global.stage.get_height();
+        const y = Math.min(desiredY, Math.max(monitorY + 8, monitorY + stageHeight - this._card.get_height() - 8));
         this._card.set_position(Math.round(x), Math.round(y));
     }
 
@@ -1465,6 +1512,10 @@ export default class NotchBarExtension extends Extension {
         Main.layoutManager.removeChrome(this._card);
         this._card.destroy();
         this._card = null;
+        this._calendarColumn = null;
+        this._calendarArea = null;
+        this._albumArt = null;
+        this._lastAlbumArtUrl = null;
         this._cardTime = null;
         this._cardDate = null;
         this._trackTitle = null;
@@ -1480,6 +1531,9 @@ export default class NotchBarExtension extends Extension {
         this._queueList = null;
         this._volumeSlider = null;
         this._volumeSink = null;
+        for (const [sink, id] of this._volumeSinkSignals ?? [])
+            sink.disconnect(id);
+        this._volumeSinkSignals = [];
         if (this._eventSource) {
             if (this._eventChangedId)
                 this._eventSource.disconnect(this._eventChangedId);
@@ -1512,6 +1566,8 @@ export default class NotchBarExtension extends Extension {
         this._focusRemaining = null;
         this._focusPaused = false;
         this._focusSessionDuration = null;
+        this._clipboardItems = [];
+        this._clipboardLastText = null;
         this._clipboardPollTimer = null;
         Main.wm.removeKeybinding('toggle-panel');
         Main.wm.removeKeybinding('clipboard-history-shortcut');
@@ -1523,6 +1579,9 @@ export default class NotchBarExtension extends Extension {
             this._mixerControl.disconnect(this._mixerDefaultSinkId);
             this._mixerDefaultSinkId = null;
         }
+        for (const [sink, id] of this._volumeSinkSignals ?? [])
+            sink.disconnect(id);
+        this._volumeSinkSignals = [];
         if (this._notificationChangedId) {
             this._notificationSettings.disconnect(this._notificationChangedId);
             this._notificationChangedId = null;
