@@ -33,8 +33,8 @@ Keep this as the project’s feature backlog. Check an item only after its imple
 
 ## Release checklist
 
-- [ ] Publish GitHub v1.0.0 release with install ZIP
+- [x] Publish GitHub v1.0.0 release with install ZIP
 - [ ] Add translations and screenshots
 - [ ] Check compatibility beyond GNOME 50
 - [ ] Review install, disable, cleanup, and error paths on a clean GNOME 50 profile
-- [ ] Submit to extensions.gnome.org for review
+- [ ] Submit to extensions.gnome.org for review (requires maintainer sign-in and Terms of Service acceptance)
