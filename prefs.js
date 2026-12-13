@@ -49,6 +49,18 @@ export default class NotchBarPreferences extends ExtensionPreferences {
         });
         appearance.add(widthRow);
 
+        const themeRow = new Adw.ComboRow({
+            title: 'Theme',
+            model: Gtk.StringList.new(['Black glass', 'High contrast']),
+        });
+        themeRow.selected = settings.get_string('appearance') === 'high-contrast' ? 1 : 0;
+        themeRow.connect('notify::selected', () => {
+            settings.set_string('appearance', themeRow.selected === 1 ? 'high-contrast' : 'glass');
+        });
+        appearance.add(themeRow);
+        this._addSwitch(appearance, settings, 'compact-mode', 'Compact layout',
+            'Reduce popup spacing and height.');
+
         this._addSwitch(behavior, settings, 'reduce-motion', 'Reduce motion',
             'Show static playback bars instead of animating them.');
         this._addSwitch(behavior, settings, 'dismiss-on-outside-click', 'Dismiss on outside click',
@@ -67,10 +79,19 @@ export default class NotchBarPreferences extends ExtensionPreferences {
         });
         behavior.add(focusRow);
 
-        behavior.add(new Adw.ActionRow({
+        const shortcutValues = [[], ['<Super><Alt>n'], ['<Super><Shift>n'], ['<Control><Alt>space']];
+        const shortcutLabels = ['Disabled', 'Super + Alt + N', 'Super + Shift + N', 'Ctrl + Alt + Space'];
+        const shortcutRow = new Adw.ComboRow({
             title: 'Toggle panel shortcut',
-            subtitle: 'Super + Alt + N',
-        }));
+            model: Gtk.StringList.new(shortcutLabels),
+        });
+        const currentShortcut = settings.get_strv('toggle-panel');
+        shortcutRow.selected = Math.max(0, shortcutValues.findIndex(value =>
+            value.length === currentShortcut.length && value.every((item, index) => item === currentShortcut[index])));
+        shortcutRow.connect('notify::selected', () => {
+            settings.set_strv('toggle-panel', shortcutValues[shortcutRow.selected]);
+        });
+        behavior.add(shortcutRow);
 
         page.add(appearance);
         page.add(behavior);

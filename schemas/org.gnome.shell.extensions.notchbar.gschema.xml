@@ -38,6 +38,16 @@
       <summary>Focus timer duration</summary>
       <description>Length in minutes of a focus session.</description>
     </key>
+    <key name="appearance" type="s">
+      <default>'glass'</default>
+      <summary>Appearance style</summary>
+      <description>Choose dark glass or high contrast styling.</description>
+    </key>
+    <key name="compact-mode" type="b">
+      <default>false</default>
+      <summary>Compact mode</summary>
+      <description>Use a shorter popup with tighter spacing.</description>
+    </key>
     <key name="toggle-panel" type="as">
       <default>['&lt;Super&gt;&lt;Alt&gt;n']</default>
       <summary>Toggle NotchBar</summary>

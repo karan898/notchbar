@@ -17,14 +17,18 @@ Statuses reflect the public `main` branch. “Implemented” means the feature e
 - [x] Do Not Disturb toggle using GNOME notification banner settings
 - [x] Configurable 15/25/45/60-minute focus timer with pause, resume, reset, and completion notification
 - [x] Notifications, screen lock, and confirmed suspend actions
+- [x] In-card volume slider and shortcut to GNOME sound settings for output-device selection
+- [x] Upcoming calendar events sourced from GNOME Calendar's system event service
+- [x] Collapsed-notch album thumbnail; middle-click toggles playback and scroll changes tracks
+- [x] Configurable focus presets and selectable panel keyboard shortcuts in Preferences
+- [x] Black-glass/high-contrast themes and compact layout preference
 
 ## Remaining
 
 - [ ] Album artwork in the player card
 - [ ] Show clearer unsupported-control feedback and player queue details
-- [ ] Audio output selection and volume control
-- [ ] Upcoming calendar events
-- [ ] High-contrast theme and responsive layout refinements
+- [ ] In-card audio output device picker (current Output button opens GNOME Sound settings)
+- [ ] Responsive layout refinements and verify theme contrast across GTK/Shell themes
 - [ ] Translations and screenshots
 - [ ] Test support on additional GNOME Shell versions; GNOME 50 is the only declared version
 - [ ] Review install/disable cleanup and error paths on a clean GNOME 50 profile

@@ -5,6 +5,9 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import { getMixerControl } from 'resource:///org/gnome/shell/ui/status/volume.js';
+import { Slider } from 'resource:///org/gnome/shell/ui/slider.js';
+import { DBusEventSource } from 'resource:///org/gnome/shell/ui/calendar.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -25,8 +28,9 @@ export default class NotchBarExtension extends Extension {
         this._settingsChangedId = this._settings.connect('changed', (_settings, key) => {
             this._settingsChanged(key);
         });
-        Main.wm.addKeybinding('toggle-panel', this._settings, Meta.KeyBindingFlags.NONE,
-            Shell.ActionMode.ALL, () => this._toggleCard());
+        this._installToggleKeybinding();
+        this._mixerControl = getMixerControl();
+        this._mixerDefaultSinkId = this._mixerControl.connect('default-sink-changed', () => this._syncVolumeSlider());
         this._notch = new St.Button({
             name: 'notchbar-indicator',
             reactive: true,
@@ -48,6 +52,9 @@ export default class NotchBarExtension extends Extension {
             style: 'spacing: 9px;'
         });
         notchContent.add_child(this._timeLabel);
+        this._notchArtwork = new St.Bin({ visible: false, width: 18, height: 18,
+            style: 'border-radius: 4px; margin-left: 4px;' });
+        notchContent.add_child(this._notchArtwork);
         this._waveform = new St.BoxLayout({
             vertical: false,
             visible: false,
@@ -70,6 +77,23 @@ export default class NotchBarExtension extends Extension {
         this._notch.set_child(notchContent);
         this._notch.connect('clicked', () => {
             this._toggleCard();
+        });
+        this._notch.connect('button-press-event', (_actor, event) => {
+            const button = event.get_button();
+            if (button === Clutter.BUTTON_MIDDLE) {
+                this._callPlayer('PlayPause');
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        this._notch.connect('scroll-event', (_actor, event) => {
+            if (event.get_scroll_direction() === Clutter.ScrollDirection.UP)
+                this._callPlayer('Next');
+            else if (event.get_scroll_direction() === Clutter.ScrollDirection.DOWN)
+                this._callPlayer('Previous');
+            else
+                return Clutter.EVENT_PROPAGATE;
+            return Clutter.EVENT_STOP;
         });
 
         this._centerBox = Main.panel._centerBox;
@@ -194,6 +218,17 @@ export default class NotchBarExtension extends Extension {
             position: Number(position || 0),
             artUrl: this._unpack(metadata['mpris:artUrl']) || '',
         };
+        this._notchArtwork.visible = status === 'Playing';
+        if (status === 'Playing' && this._currentTrack.artUrl) {
+            try {
+                this._notchArtwork.set_child(new St.Icon({
+                    gicon: Gio.FileIcon.new(Gio.File.new_for_uri(this._currentTrack.artUrl)),
+                    icon_size: 18
+                }));
+            } catch (_error) {
+                this._notchArtwork.set_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 16 }));
+            }
+        }
         if (this._trackTitle) {
             this._trackTitle.set_text(this._currentTrack.title ||
                 (status === 'Playing' ? 'Playing media' : 'Nothing playing'));
@@ -311,6 +346,46 @@ export default class NotchBarExtension extends Extension {
             this._syncOutsideClickHandler();
         } else if (key === 'focus-duration') {
             this._refreshFocusButton();
+        } else if (key === 'appearance' || key === 'compact-mode') {
+            this._applyAppearance();
+        } else if (key === 'toggle-panel') {
+            Main.wm.removeKeybinding('toggle-panel');
+            this._installToggleKeybinding();
+        }
+    }
+
+    _installToggleKeybinding() {
+        Main.wm.addKeybinding('toggle-panel', this._settings, Meta.KeyBindingFlags.NONE,
+            Shell.ActionMode.ALL, () => this._toggleCard());
+    }
+
+    _syncVolumeSlider() {
+        if (!this._volumeSlider || !this._mixerControl)
+            return;
+        const sink = this._mixerControl.get_default_sink();
+        this._volumeSink = sink;
+        if (sink)
+            this._volumeSlider.value = sink.is_muted ? 0 : sink.volume / this._mixerControl.get_vol_max_norm();
+    }
+
+    _updateUpcomingEvents() {
+        if (!this._eventSource)
+            return;
+        const begin = new Date();
+        const end = new Date(begin.getTime() + 7 * 86400000);
+        this._eventSource.requestRange(begin, end);
+        const events = this._eventSource.getEvents(begin, end).slice(0, 3);
+        if (!this._eventsList)
+            return;
+        this._eventsList.destroy_all_children();
+        this._eventsList.add_child(new St.Label({ text: 'COMING UP', style: 'color: #8992a2; font-size: 10px; font-weight: 700; margin-top: 8px;' }));
+        if (!events.length) {
+            this._eventsList.add_child(new St.Label({ text: 'No upcoming events', style: 'color: #aeb3c0; font-size: 11px; margin-top: 5px;' }));
+            return;
+        }
+        for (const event of events) {
+            const dateLabel = event.date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+            this._eventsList.add_child(new St.Label({ text: `${dateLabel} · ${event.summary}`, style: 'color: #cbd0da; font-size: 11px; margin-top: 5px;' }));
         }
     }
 
@@ -496,6 +571,7 @@ export default class NotchBarExtension extends Extension {
             style: 'background-color: rgba(8,10,14,0.84); background-gradient-direction: vertical; background-gradient-start: rgba(18,20,26,0.88); background-gradient-end: rgba(5,6,9,0.88); border: 1px solid rgba(255,255,255,0.16); border-radius: 22px; padding: 22px; box-shadow: 0 12px 36px rgba(0,0,0,0.42);'
         });
         this._card.set_size(this._cardWidth, CARD_HEIGHT);
+        this._applyAppearance();
 
         const clockColumn = new St.BoxLayout({
             vertical: true,
@@ -572,6 +648,9 @@ export default class NotchBarExtension extends Extension {
             style: 'padding-left: 20px;'
         });
         this._card.add_child(this._calendarColumn);
+        this._eventSource = new DBusEventSource();
+        this._eventChangedId = this._eventSource.connect('changed', () => this._updateUpcomingEvents());
+        this._eventsList = new St.BoxLayout({ vertical: true });
         this._mediaPanel = new St.BoxLayout({
             vertical: true,
             style: 'padding: 0 0 10px 0; border-bottom: 1px solid rgba(255,255,255,0.10); margin-bottom: 8px;'
@@ -628,7 +707,27 @@ export default class NotchBarExtension extends Extension {
         progressRow.add_child(this._trackProgress);
         progressRow.add_child(this._trackDuration);
         this._mediaPanel.add_child(progressRow);
+        const audioRow = new St.BoxLayout({ vertical: false, y_align: Clutter.ActorAlign.CENTER, style: 'margin-top: 8px; spacing: 8px;' });
+        audioRow.add_child(new St.Icon({ icon_name: 'audio-volume-high-symbolic', icon_size: 14, style: 'color: #aeb6c4;' }));
+        this._volumeSlider = new Slider(0);
+        this._volumeSlider.connect('notify::value', () => {
+            if (!this._volumeSink)
+                return;
+            const volume = this._volumeSlider.value * this._mixerControl.get_vol_max_norm();
+            this._volumeSink.volume = volume;
+            if (volume > 0 && this._volumeSink.is_muted)
+                this._volumeSink.change_is_muted(false);
+            this._volumeSink.push_volume();
+        });
+        audioRow.add_child(this._volumeSlider);
+        audioRow.add_child(this._makeButton('Output', 58, () => {
+            Gio.Subprocess.new(['gnome-control-center', 'sound'], Gio.SubprocessFlags.NONE);
+        }, 'background-color: rgba(255,255,255,0.07); border-radius: 9px; color: #c5cad4;'));
+        this._mediaPanel.add_child(audioRow);
+        this._syncVolumeSlider();
         this._calendarColumn.insert_child_at_index(this._mediaPanel, 0);
+        this._calendarColumn.add_child(this._eventsList);
+        this._updateUpcomingEvents();
         this._refreshClock();
         this._renderCalendar();
         this._checkMediaPlayback();
@@ -660,6 +759,19 @@ export default class NotchBarExtension extends Extension {
         });
         this._card.grab_key_focus();
         this._positionCard();
+    }
+
+    _applyAppearance() {
+        if (!this._card)
+            return;
+        const highContrast = this._settings.get_string('appearance') === 'high-contrast';
+        const compact = this._settings.get_boolean('compact-mode');
+        const background = highContrast ? 'rgba(0,0,0,0.98)' : 'rgba(8,10,14,0.84)';
+        const border = highContrast ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.16)';
+        const padding = compact ? 14 : 22;
+        const height = compact ? 420 : CARD_HEIGHT;
+        this._card.set_size(this._cardWidth, height);
+        this._card.set_style(`background-color: ${background}; border: 1px solid ${border}; border-radius: 22px; padding: ${padding}px; box-shadow: 0 12px 36px rgba(0,0,0,0.42);`);
     }
 
     _syncOutsideClickHandler() {
@@ -863,6 +975,16 @@ export default class NotchBarExtension extends Extension {
         this._playPauseButton = null;
         this._playerSelectButton = null;
         this._mediaPanel = null;
+        this._volumeSlider = null;
+        this._volumeSink = null;
+        if (this._eventSource) {
+            if (this._eventChangedId)
+                this._eventSource.disconnect(this._eventChangedId);
+            this._eventSource.destroy();
+            this._eventSource = null;
+            this._eventChangedId = null;
+        }
+        this._eventsList = null;
         this._batteryLabel = null;
         this._doNotDisturbButton = null;
         this._focusButton = null;
@@ -890,6 +1012,10 @@ export default class NotchBarExtension extends Extension {
         if (this._settingsChangedId) {
             this._settings.disconnect(this._settingsChangedId);
             this._settingsChangedId = null;
+        }
+        if (this._mixerDefaultSinkId && this._mixerControl) {
+            this._mixerControl.disconnect(this._mixerDefaultSinkId);
+            this._mixerDefaultSinkId = null;
         }
         if (this._notificationChangedId) {
             this._notificationSettings.disconnect(this._notificationChangedId);
