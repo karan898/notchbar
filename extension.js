@@ -28,6 +28,7 @@ export default class NotchBarExtension extends Extension {
         this._notificationSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.notifications' });
         this._notificationChangedId = this._notificationSettings.connect('changed::show-banners',
             () => this._refreshDoNotDisturbButton());
+        this._monitorNotificationCount();
         this._cardWidth = this._settings.get_int('card-width');
         this._settingsChangedId = this._settings.connect('changed', (_settings, key) => {
             this._settingsChanged(key);
@@ -411,6 +412,7 @@ export default class NotchBarExtension extends Extension {
         }
         if (this._card)
             this._removeCard();
+        this._closeNotifications();
         this._pollClipboard();
 
         this._clipboardBackdrop = new St.Widget({
@@ -502,6 +504,238 @@ export default class NotchBarExtension extends Extension {
         }
     }
 
+    _toggleNotifications() {
+        if (this._notificationPanel) {
+            this._closeNotifications();
+            return;
+        }
+        if (this._card)
+            this._removeCard();
+        this._closeClipboardHistory();
+
+        this._notificationBackdrop = new St.Widget({
+            name: 'notchbar-notification-backdrop', reactive: true,
+            style: 'background-color: rgba(0,0,0,0.001);'
+        });
+        this._notificationBackdrop.set_size(global.stage.get_width(), global.stage.get_height());
+        this._notificationBackdrop.connect('button-release-event', () => {
+            this._closeNotifications();
+            return Clutter.EVENT_STOP;
+        });
+        Main.layoutManager.addTopChrome(this._notificationBackdrop, { affectsStruts: false });
+
+        this._notificationPanel = new St.BoxLayout({
+            vertical: true, reactive: true, can_focus: true,
+            style: 'background-color: rgba(5,7,11,0.94); border: 1px solid rgba(255,255,255,0.16); border-radius: 18px; padding: 14px; box-shadow: 0 12px 36px rgba(0,0,0,0.48);'
+        });
+        const panelWidth = Math.min(400, global.stage.get_width() - 24);
+        this._notificationPanel.set_size(panelWidth, Math.min(480, global.stage.get_height() - 48));
+        const header = new St.BoxLayout({ vertical: false, style: 'spacing: 8px; margin-bottom: 8px;' });
+        header.add_child(new St.Label({ text: 'Notifications', x_expand: true,
+            style: 'font-size: 15px; font-weight: 700; color: #f2f4f8;' }));
+        header.add_child(this._makeButton('Clear', 58, () => this._clearNotifications(),
+            'background-color: rgba(255,255,255,0.08); border-radius: 9px; color: #c5cad4;'));
+        header.add_child(this._makeButton('×', 34, () => this._closeNotifications(),
+            'background-color: rgba(255,255,255,0.08); border-radius: 9px; color: #c5cad4;'));
+        this._notificationPanel.add_child(header);
+        this._notificationList = new St.BoxLayout({ vertical: true, style: 'spacing: 7px;' });
+        const scroll = new St.ScrollView({
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            overlay_scrollbars: true,
+            child: this._notificationList
+        });
+        this._notificationPanel.add_child(scroll);
+        Main.layoutManager.addTopChrome(this._notificationPanel, { affectsStruts: false, trackFullscreen: true });
+        this._notificationPanel.set_position(
+            Math.max(8, Math.round((global.stage.get_width() - panelWidth) / 2)), 42
+        );
+
+        this._notificationSources = new Map();
+        this._notificationSourceAddedId = Main.messageTray.connect('source-added', (_tray, source) => {
+            this._connectNotificationSource(source);
+            this._renderNotifications();
+        });
+        this._notificationSourceRemovedId = Main.messageTray.connect('source-removed', (_tray, source) => {
+            this._disconnectNotificationSource(source);
+            this._renderNotifications();
+        });
+        for (const source of Main.messageTray.getSources())
+            this._connectNotificationSource(source);
+        this._renderNotifications();
+        this._notificationPanel.grab_key_focus();
+        this._notificationPanel.connect('key-press-event', (_actor, event) => {
+            if (event.get_key_symbol() === Clutter.KEY_Escape) {
+                this._closeNotifications();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+
+    _connectNotificationSource(source) {
+        if (!this._notificationSources || this._notificationSources.has(source))
+            return;
+        const added = source.connect('notification-added', () => this._renderNotifications());
+        const removed = source.connect('notification-removed', () => this._renderNotifications());
+        this._notificationSources.set(source, [added, removed]);
+    }
+
+    _disconnectNotificationSource(source) {
+        const ids = this._notificationSources?.get(source);
+        if (!ids)
+            return;
+        for (const id of ids)
+            source.disconnect(id);
+        this._notificationSources.delete(source);
+    }
+
+    _renderNotifications() {
+        if (!this._notificationList)
+            return;
+        this._notificationList.destroy_all_children();
+        const sources = Main.messageTray.getSources();
+        const notifications = [];
+        for (const source of sources) {
+            for (const notification of source.notifications ?? [])
+                notifications.push({ source, notification });
+        }
+        this._notificationsButton?.get_child()?.set_text(this._notificationButtonLabel());
+        notifications.sort((a, b) => {
+            const aTime = a.notification.datetime?.to_unix?.() ?? 0;
+            const bTime = b.notification.datetime?.to_unix?.() ?? 0;
+            return bTime - aTime;
+        });
+        if (!notifications.length) {
+            this._notificationList.add_child(new St.Label({ text: 'You’re all caught up.',
+                style: 'color: #929aaa; padding: 18px 8px;' }));
+            return;
+        }
+        for (const { source, notification } of notifications.slice(0, 30)) {
+            const row = new St.BoxLayout({ vertical: false, style: 'spacing: 6px;' });
+            const content = new St.BoxLayout({ vertical: true, style: 'spacing: 4px; padding: 8px 10px;' });
+            const appName = source.title || 'Notification';
+            const title = notification.title || appName;
+            const timestamp = notification.datetime?.format?.('%H:%M') ?? '';
+            content.add_child(new St.Label({
+                text: `${appName} · ${timestamp}`,
+                style: 'color: #8992a2; font-size: 10px; font-weight: 600;'
+            }));
+            const titleText = title.length > 96 ? `${title.slice(0, 93)}…` : title;
+            content.add_child(new St.Label({ text: titleText,
+                style: 'color: #f0f2f7; font-size: 12px; font-weight: 700;' }));
+            const body = (notification.body || '').replace(/\s+/g, ' ').trim();
+            if (body) {
+                const bodyText = body.length > 150 ? `${body.slice(0, 147)}…` : body;
+                content.add_child(new St.Label({ text: bodyText,
+                    style: 'color: #b8bfcc; font-size: 11px;' }));
+            }
+            const openButton = new St.Button({
+                reactive: true, can_focus: true,
+                style: 'background-color: rgba(255,255,255,0.06); border-radius: 10px;'
+            });
+            openButton.set_size(Math.max(220, this._notificationPanel.get_width() - 72), 74);
+            openButton.set_child(content);
+            openButton.connect('clicked', () => {
+                this._closeNotifications();
+                notification.activate();
+            });
+            row.add_child(openButton);
+            row.add_child(this._makeButton('×', 30, () => notification.destroy(),
+                'background-color: rgba(255,255,255,0.06); border-radius: 9px; color: #aeb3c0;'));
+            this._notificationList.add_child(row);
+        }
+    }
+
+    _clearNotifications() {
+        for (const source of Main.messageTray.getSources()) {
+            for (const notification of [...(source.notifications ?? [])])
+                notification.destroy();
+        }
+        this._renderNotifications();
+    }
+
+    _notificationButtonLabel() {
+        const count = Main.messageTray.getSources().reduce(
+            (total, source) => total + (source.notifications?.length ?? 0), 0
+        );
+        return count ? `Notifications · ${count}` : 'Notifications';
+    }
+
+    _monitorNotificationCount() {
+        this._countSources = new Map();
+        this._countSourceAddedId = Main.messageTray.connect('source-added', (_tray, source) => {
+            this._trackNotificationCountSource(source);
+            this._refreshNotificationButton();
+        });
+        this._countSourceRemovedId = Main.messageTray.connect('source-removed', (_tray, source) => {
+            this._untrackNotificationCountSource(source);
+            this._refreshNotificationButton();
+        });
+        for (const source of Main.messageTray.getSources())
+            this._trackNotificationCountSource(source);
+    }
+
+    _trackNotificationCountSource(source) {
+        if (this._countSources.has(source))
+            return;
+        const added = source.connect('notification-added', () => this._refreshNotificationButton());
+        const removed = source.connect('notification-removed', () => this._refreshNotificationButton());
+        this._countSources.set(source, [added, removed]);
+    }
+
+    _untrackNotificationCountSource(source) {
+        const ids = this._countSources.get(source);
+        if (!ids)
+            return;
+        for (const id of ids)
+            source.disconnect(id);
+        this._countSources.delete(source);
+    }
+
+    _refreshNotificationButton() {
+        this._notificationsButton?.get_child()?.set_text(this._notificationButtonLabel());
+    }
+
+    _stopMonitoringNotificationCount() {
+        if (this._countSourceAddedId)
+            Main.messageTray.disconnect(this._countSourceAddedId);
+        if (this._countSourceRemovedId)
+            Main.messageTray.disconnect(this._countSourceRemovedId);
+        for (const source of this._countSources?.keys() ?? [])
+            this._untrackNotificationCountSource(source);
+        this._countSourceAddedId = null;
+        this._countSourceRemovedId = null;
+        this._countSources = null;
+    }
+
+    _closeNotifications() {
+        if (this._notificationSourceAddedId) {
+            Main.messageTray.disconnect(this._notificationSourceAddedId);
+            this._notificationSourceAddedId = null;
+        }
+        if (this._notificationSourceRemovedId) {
+            Main.messageTray.disconnect(this._notificationSourceRemovedId);
+            this._notificationSourceRemovedId = null;
+        }
+        if (this._notificationSources) {
+            for (const source of [...this._notificationSources.keys()])
+                this._disconnectNotificationSource(source);
+            this._notificationSources = null;
+        }
+        if (this._notificationBackdrop) {
+            Main.layoutManager.removeChrome(this._notificationBackdrop);
+            this._notificationBackdrop.destroy();
+            this._notificationBackdrop = null;
+        }
+        if (this._notificationPanel) {
+            Main.layoutManager.removeChrome(this._notificationPanel);
+            this._notificationPanel.destroy();
+            this._notificationPanel = null;
+            this._notificationList = null;
+        }
+    }
+
     _syncVolumeSlider() {
         if (!this._volumeSlider || !this._mixerControl)
             return;
@@ -553,23 +787,38 @@ export default class NotchBarExtension extends Extension {
     }
 
     _updateUpcomingEvents() {
-        if (!this._eventSource)
-            return;
-        const begin = new Date();
-        const end = new Date(begin.getTime() + 7 * 86400000);
-        this._eventSource.requestRange(begin, end);
-        const events = this._eventSource.getEvents(begin, end).slice(0, 3);
         if (!this._eventsList)
             return;
         this._eventsList.destroy_all_children();
-        this._eventsList.add_child(new St.Label({ text: 'COMING UP', style: 'color: #8992a2; font-size: 10px; font-weight: 700; margin-top: 8px;' }));
+        const selected = new Date(this._calendarYear, this._calendarMonth - 1, this._selectedDay);
+        const dayEnd = new Date(selected.getTime() + 86400000);
+        const events = (this._calendarEvents ?? []).filter(event =>
+            event.date < dayEnd && event.end >= selected
+        );
+        const selectedDate = selected.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+        this._eventsList.add_child(new St.Label({ text: `EVENTS · ${selectedDate.toUpperCase()}`, style: 'color: #8992a2; font-size: 10px; font-weight: 700; margin-top: 10px;' }));
         if (!events.length) {
-            this._eventsList.add_child(new St.Label({ text: 'No upcoming events', style: 'color: #aeb3c0; font-size: 11px; margin-top: 5px;' }));
+            const hasCalendars = this._eventSource?.hasCalendars;
+            const emptyText = hasCalendars
+                ? 'No events on this day'
+                : 'Add calendars or holidays in GNOME Calendar to see them here';
+            this._eventsList.add_child(new St.Label({ text: emptyText, style: 'color: #aeb3c0; font-size: 11px; margin-top: 5px;' }));
+            if (!hasCalendars) {
+                this._eventsList.add_child(this._makeButton('Open GNOME Calendar', 150, () => {
+                    try {
+                        Gio.Subprocess.new(['gnome-calendar'], Gio.SubprocessFlags.NONE);
+                    } catch (error) {
+                        Main.notifyError('Could not open GNOME Calendar', error.message);
+                    }
+                }, 'background-color: rgba(255,255,255,0.07); border-radius: 9px; color: #c5cad4; margin-top: 7px;'));
+            }
             return;
         }
-        for (const event of events) {
-            const dateLabel = event.date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-            this._eventsList.add_child(new St.Label({ text: `${dateLabel} · ${event.summary}`, style: 'color: #cbd0da; font-size: 11px; margin-top: 5px;' }));
+        for (const event of events.slice(0, 5)) {
+            const allDay = event.date.getHours() === 0 && event.date.getMinutes() === 0 &&
+                event.end.getHours() === 0 && event.end.getMinutes() === 0;
+            const time = allDay ? 'All day' : event.date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+            this._eventsList.add_child(new St.Label({ text: `${time} · ${event.summary}`, style: 'color: #cbd0da; font-size: 11px; margin-top: 5px;' }));
         }
     }
 
@@ -743,6 +992,8 @@ export default class NotchBarExtension extends Extension {
             this._removeCard();
             return;
         }
+        this._closeNotifications();
+        this._closeClipboardHistory();
 
         const today = GLib.DateTime.new_now_local();
         this._calendarYear = today.get_year();
@@ -792,15 +1043,10 @@ export default class NotchBarExtension extends Extension {
             this._refreshClock();
             this._renderCalendar();
         }, 'background-color: rgba(255,255,255,0.09); border-radius: 12px; color: #e9ebf2;'));
-        clockColumn.add_child(this._makeButton('Notifications', 124, () => {
-            const dateMenu = Main.panel.statusArea.dateMenu;
-            this._removeCard();
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 180, () => {
-                if (dateMenu?.menu?.open)
-                    dateMenu.menu.open();
-                return GLib.SOURCE_REMOVE;
-            });
-        }, 'background-color: rgba(255,255,255,0.06); border-radius: 12px; color: #c5cad4; margin-top: 8px;'));
+        this._notificationsButton = this._makeButton(this._notificationButtonLabel(), 124, () => {
+            this._toggleNotifications();
+        }, 'background-color: rgba(255,255,255,0.06); border-radius: 12px; color: #c5cad4; margin-top: 8px;');
+        clockColumn.add_child(this._notificationsButton);
         clockColumn.add_child(this._makeButton('Clipboard history', 124,
             () => this._toggleClipboardHistory(),
             'background-color: rgba(255,255,255,0.06); border-radius: 12px; color: #c5cad4; margin-top: 8px;'));
@@ -845,7 +1091,13 @@ export default class NotchBarExtension extends Extension {
         });
         this._card.add_child(this._calendarScroll);
         this._eventSource = new DBusEventSource();
-        this._eventChangedId = this._eventSource.connect('changed', () => this._updateUpcomingEvents());
+        this._calendarEvents = [];
+        this._eventChangedId = this._eventSource.connect('changed', () => {
+            const begin = new Date(this._calendarYear, this._calendarMonth - 1, 1);
+            const end = new Date(this._calendarYear, this._calendarMonth, 1);
+            this._calendarEvents = this._eventSource.getEvents(begin, end);
+            this._renderCalendar();
+        });
         this._eventsList = new St.BoxLayout({ vertical: true });
         this._mediaPanel = new St.BoxLayout({
             vertical: true,
@@ -931,8 +1183,6 @@ export default class NotchBarExtension extends Extension {
         this._mediaPanel.add_child(this._queueList);
         this._syncVolumeSlider();
         this._calendarColumn.insert_child_at_index(this._mediaPanel, 0);
-        this._calendarColumn.add_child(this._eventsList);
-        this._updateUpcomingEvents();
         this._refreshClock();
         this._renderCalendar();
         this._checkMediaPlayback();
@@ -1017,6 +1267,11 @@ export default class NotchBarExtension extends Extension {
             this._calendarYear, this._calendarMonth, 1, 12, 0, 0
         );
         const monthEnd = monthStart.add_months(1).add_days(-1);
+        const rangeBegin = new Date(this._calendarYear, this._calendarMonth - 1, 1);
+        const rangeEnd = new Date(this._calendarYear, this._calendarMonth, 1);
+        this._eventSource?.requestRange(rangeBegin, rangeEnd);
+        this._calendarEvents = this._eventSource?.getEvents(rangeBegin, rangeEnd) ?? [];
+        const eventDays = this._getCalendarEventDays();
         const daysInMonth = monthEnd.get_day_of_month();
         const offset = monthStart.get_day_of_week() - 1;
 
@@ -1078,10 +1333,44 @@ export default class NotchBarExtension extends Extension {
                     this._renderCalendar();
                 }, style);
                 dayButton.set_size(42, 30);
+                if (eventDays.has(`${this._calendarYear}-${this._calendarMonth}-${day}`)) {
+                    const cellContent = new St.BoxLayout({ vertical: true, x_align: Clutter.ActorAlign.CENTER,
+                        y_align: Clutter.ActorAlign.CENTER, style: 'spacing: 1px;' });
+                    cellContent.add_child(new St.Label({ text: String(day),
+                        x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER,
+                        style: 'font-size: 12px; font-weight: 600;' }));
+                    cellContent.add_child(new St.Widget({ x_align: Clutter.ActorAlign.CENTER,
+                        style: `background-color: ${selected ? '#ffffff' : this._settings.get_string('accent-color')}; border-radius: 3px;`, width: 4, height: 4 }));
+                    dayButton.set_child(cellContent);
+                }
                 row.add_child(dayButton);
             }
             this._calendarArea.add_child(row);
         }
+        if (this._eventsList) {
+            const parent = this._eventsList.get_parent();
+            if (parent)
+                parent.remove_child(this._eventsList);
+            this._calendarColumn.add_child(this._eventsList);
+        }
+        this._updateUpcomingEvents();
+    }
+
+    _getCalendarEventDays() {
+        const days = new Set();
+        for (const event of this._calendarEvents ?? []) {
+            const cursor = new Date(event.date);
+            cursor.setHours(0, 0, 0, 0);
+            const last = new Date(event.end);
+            if (last.getHours() === 0 && last.getMinutes() === 0 && last.getSeconds() === 0)
+                last.setDate(last.getDate() - 1);
+            last.setHours(0, 0, 0, 0);
+            for (let count = 0; cursor <= last && count < 32; count++) {
+                days.add(`${cursor.getFullYear()}-${cursor.getMonth() + 1}-${cursor.getDate()}`);
+                cursor.setDate(cursor.getDate() + 1);
+            }
+        }
+        return days;
     }
 
     _shiftMonth(amount) {
@@ -1200,6 +1489,7 @@ export default class NotchBarExtension extends Extension {
         }
         this._eventsList = null;
         this._batteryLabel = null;
+        this._notificationsButton = null;
         this._doNotDisturbButton = null;
         this._focusButton = null;
         this._focusResetButton = null;
@@ -1237,6 +1527,7 @@ export default class NotchBarExtension extends Extension {
             this._notificationSettings.disconnect(this._notificationChangedId);
             this._notificationChangedId = null;
         }
+        this._stopMonitoringNotificationCount();
         if (this._monitorChangedId) {
             Main.layoutManager.disconnect(this._monitorChangedId);
             this._monitorChangedId = null;
@@ -1244,6 +1535,7 @@ export default class NotchBarExtension extends Extension {
 
         this._removeCard();
         this._closeClipboardHistory();
+        this._closeNotifications();
         if (this._notch) {
             if (this._notch.get_parent())
                 this._notch.get_parent().remove_child(this._notch);

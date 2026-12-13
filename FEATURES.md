@@ -16,10 +16,10 @@ Keep this as the project’s feature backlog. Check an item only after its imple
 - [x] Optional battery percentage and charging status through UPower
 - [x] Do Not Disturb toggle using GNOME notification banner settings
 - [x] Configurable focus presets with pause, resume, reset, and completion notification
-- [x] Notifications, screen lock, and confirmed suspend actions
+- [x] NotchBar-owned notification inbox with live updates, open/activate, dismiss, and clear actions
 - [x] In-card volume slider
 - [x] Output-device selection through GNOME Sound settings
-- [x] Upcoming calendar events sourced from GNOME Calendar’s system event service
+- [x] Calendar event markers and selected-day details from GNOME Calendar’s configured calendars, including subscribed holiday calendars
 - [x] Album thumbnail in the collapsed notch; middle-click toggles playback and scroll changes tracks
 - [x] Black-glass and high-contrast themes
 - [x] Compact layout preference

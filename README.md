@@ -21,12 +21,14 @@ NotchBar is a standalone GNOME Shell extension. Media activity and controls use 
 - Super+Alt+N shortcut to toggle the panel
 - Optional battery status from UPower
 - Do Not Disturb toggle and a configurable, pausable focus timer
-- Volume slider, GNOME Sound settings shortcut for output selection, and upcoming events
+- Volume slider, GNOME Sound settings shortcut for output selection, calendar event markers, and selected-day details
+- A NotchBar-styled notification inbox with live updates, open/activate, per-item dismiss, and clear-all controls
+- Holiday events from holiday calendars subscribed in GNOME Calendar
 - Album thumbnail in the collapsed notch (middle-click toggles playback; scroll skips tracks)
 - Preferences for high-contrast/black-glass themes, compact mode, focus presets, and shortcut choices
 - Responsive popup with wheel/touch scrolling and no persistent scrollbar
 - Built-in clipboard history panel: Super+V / Super+Shift+V or the in-card button opens up to 30 recent text entries; click an entry to copy it again. History stays in memory for the current Shell session and clears on logout or extension disable.
-- Notifications, screen lock, and confirmed suspend controls
+- Screen lock and confirmed suspend controls
 
 ## Install from a checkout
 
