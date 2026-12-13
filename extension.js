@@ -802,7 +802,7 @@ export default class NotchBarExtension extends Extension {
             this._calendarArea.destroy();
         }
 
-        this._calendarArea = new St.BoxLayout({ vertical: true });
+        this._calendarArea = new St.BoxLayout({ vertical: true, style: 'margin-top: 14px;' });
         this._calendarColumn.add_child(this._calendarArea);
 
         const monthStart = GLib.DateTime.new_local(
