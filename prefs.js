@@ -94,16 +94,16 @@ export default class NotchBarPreferences extends ExtensionPreferences {
         behavior.add(shortcutRow);
 
         const clipboardShortcuts = [
-            ['<Super>v', '<Super><Shift>v'],
-            ['<Super>v'],
-            ['<Super><Shift>v'],
             [],
+            ['<Super><Shift>v'],
+            ['<Super>v'],
+            ['<Super>v', '<Super><Shift>v'],
         ];
         const clipboardLabels = [
-            'Super + V and Super + Shift + V',
-            'Super + V (Windows / Command key)',
-            'Super + Shift + V (alternate Mac-style)',
             'Disabled',
+            'Super + Shift + V (alternate Mac-style)',
+            'Super + V (Windows / Command key)',
+            'Super + V and Super + Shift + V',
         ];
         const clipboardRow = new Adw.ComboRow({
             title: 'Clipboard history shortcut',

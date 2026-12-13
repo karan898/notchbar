@@ -1,7 +1,7 @@
 {
   "uuid": "notchbar@karan898.github.io",
   "name": "NotchBar",
-  "description": "A centered GNOME panel for your clock, calendar, and music controls.",
+  "description": "A centered panel for clock, calendar, media, focus, and local session-only text clipboard history. Clipboard data stays on your device.",
   "shell-version": ["50"],
   "settings-schema": "org.gnome.shell.extensions.notchbar",
   "url": "https://github.com/karan898/notchbar"

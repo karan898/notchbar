@@ -23,7 +23,7 @@ Keep this as the project’s feature backlog. Check an item only after its imple
 - [x] Album thumbnail in the collapsed notch; middle-click toggles playback and scroll changes tracks
 - [x] Black-glass and high-contrast themes
 - [x] Compact layout preference
-- [x] Built-in clipboard history panel with configurable Super+V / Super+Shift+V shortcut, click-to-copy, clear, and up to 30 session-only text entries
+- [x] Built-in clipboard history panel with optional Super+V / Super+Shift+V shortcut (off by default), click-to-copy, clear, and up to 30 session-only text entries
 - [x] Album artwork in the expanded player card
 - [x] Clear feedback when the active player does not support a requested control
 - [x] Queue details when exposed by the active MPRIS player
@@ -33,7 +33,8 @@ Keep this as the project’s feature backlog. Check an item only after its imple
 
 ## Release checklist
 
+- [ ] Publish GitHub v1.0.0 release with install ZIP
 - [ ] Add translations and screenshots
 - [ ] Check compatibility beyond GNOME 50
 - [ ] Review install, disable, cleanup, and error paths on a clean GNOME 50 profile
-- [ ] Package and submit to extensions.gnome.org for review
+- [ ] Submit to extensions.gnome.org for review

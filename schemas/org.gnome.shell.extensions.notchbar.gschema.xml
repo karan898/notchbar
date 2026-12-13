@@ -54,9 +54,9 @@
       <description>Keyboard shortcut that opens or closes the NotchBar panel.</description>
     </key>
     <key name="clipboard-history-shortcut" type="as">
-      <default>['&lt;Super&gt;v', '&lt;Super&gt;&lt;Shift&gt;v']</default>
+      <default>[]</default>
       <summary>Open clipboard history</summary>
-      <description>Shortcut for NotchBar's built-in, session-only clipboard history.</description>
+      <description>Optional shortcut for NotchBar's built-in, session-only clipboard history. Configure it in Preferences.</description>
     </key>
   </schema>
 </schemalist>
