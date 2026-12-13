@@ -203,9 +203,10 @@ export default class NotchBarExtension extends Extension {
             this._trackArtist.set_text(artists || (player ? this._playerLabel(player) : 'Start playback in any app'));
             this._loadAlbumArt(this._currentTrack.artUrl);
             this._playPauseButton?.get_child()?.set_text(status === 'Playing' ? 'Ⅱ' : '▶');
-            this._playerSelectButton?.get_child()?.set_text(
-                player ? `${this._playerLabel(player)}  ›` : 'Select player'
-            );
+            if (this._playerSelectButton) {
+                this._playerSelectButton.visible = this._playerNames.length > 1;
+                this._playerSelectButton.get_child().set_text('Switch player');
+            }
             this._refreshMediaProgress();
         }
     }
@@ -596,9 +597,10 @@ export default class NotchBarExtension extends Extension {
             style: 'color: #aab3c2;' }));
         mediaHeader.add_child(this._albumArt);
         mediaHeader.add_child(mediaText);
-        this._playerSelectButton = this._makeButton('Player  ›', 68, () => this._cyclePlayer(),
+        this._playerSelectButton = this._makeButton('Switch player', 92, () => this._cyclePlayer(),
             'background-color: rgba(255,255,255,0.06); border-radius: 10px; color: #9aa2b1; margin-left: 6px;');
-        this._playerSelectButton.set_size(68, 34);
+        this._playerSelectButton.visible = this._playerNames.length > 1;
+        this._playerSelectButton.set_size(92, 34);
         mediaHeader.add_child(this._playerSelectButton);
         this._mediaPanel.add_child(mediaHeader);
         const mediaControls = new St.BoxLayout({ vertical: false, x_align: Clutter.ActorAlign.CENTER, style: 'margin-top: 6px;' });
