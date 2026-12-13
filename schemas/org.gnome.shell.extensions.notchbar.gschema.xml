@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.notchbar" path="/org/gnome/shell/extensions/notchbar/">
+    <key name="clock-format" type="s">
+      <default>'24h'</default>
+      <summary>Clock format</summary>
+      <description>Use a 12-hour or 24-hour clock in the notch and popup.</description>
+    </key>
+    <key name="accent-color" type="s">
+      <default>'#4f8cff'</default>
+      <summary>Accent color</summary>
+      <description>Color used for selected dates and focus controls.</description>
+    </key>
+    <key name="card-width" type="i">
+      <default>540</default>
+      <range min="540" max="620"/>
+      <summary>Popup width</summary>
+      <description>Width of the calendar and now-playing popup.</description>
+    </key>
+    <key name="reduce-motion" type="b">
+      <default>false</default>
+      <summary>Reduce motion</summary>
+      <description>Keep playback activity bars still.</description>
+    </key>
+    <key name="dismiss-on-outside-click" type="b">
+      <default>true</default>
+      <summary>Dismiss on outside click</summary>
+      <description>Close the popup when clicking outside it.</description>
+    </key>
+    <key name="show-battery" type="b">
+      <default>true</default>
+      <summary>Show battery</summary>
+      <description>Show battery percentage and charging state when UPower is available.</description>
+    </key>
+    <key name="focus-duration" type="i">
+      <default>25</default>
+      <range min="15" max="60"/>
+      <summary>Focus timer duration</summary>
+      <description>Length in minutes of a focus session.</description>
+    </key>
+    <key name="toggle-panel" type="as">
+      <default>['&lt;Super&gt;&lt;Alt&gt;n']</default>
+      <summary>Toggle NotchBar</summary>
+      <description>Keyboard shortcut that opens or closes the NotchBar panel.</description>
+    </key>
+  </schema>
+</schemalist>

@@ -3,19 +3,30 @@ import St from 'gi://St';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const NOTCH_WIDTH = 196;
 const NOTCH_HEIGHT = 28;
-const CARD_WIDTH = 540;
-const CARD_HEIGHT = 430;
+const CARD_HEIGHT = 470;
 
 export default class NotchBarExtension extends Extension {
     enable() {
         this._enabled = true;
         this._preferredPlayer = null;
         this._playerNames = [];
+        this._settings = this.getSettings();
+        this._notificationSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.notifications' });
+        this._notificationChangedId = this._notificationSettings.connect('changed::show-banners',
+            () => this._refreshDoNotDisturbButton());
+        this._cardWidth = this._settings.get_int('card-width');
+        this._settingsChangedId = this._settings.connect('changed', (_settings, key) => {
+            this._settingsChanged(key);
+        });
+        Main.wm.addKeybinding('toggle-panel', this._settings, Meta.KeyBindingFlags.NONE,
+            Shell.ActionMode.ALL, () => this._toggleCard());
         this._notch = new St.Button({
             name: 'notchbar-indicator',
             reactive: true,
@@ -93,6 +104,11 @@ export default class NotchBarExtension extends Extension {
             return GLib.SOURCE_CONTINUE;
         });
         this._checkMediaPlayback();
+        this._refreshBattery();
+        this._batteryTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 120, () => {
+            this._refreshBattery();
+            return GLib.SOURCE_CONTINUE;
+        });
     }
 
     _checkMediaPlayback() {
@@ -134,7 +150,8 @@ export default class NotchBarExtension extends Extension {
                                     const properties = playerConnection.call_finish(playerResult).deep_unpack()[0];
                                     const status = this._unpack(properties.PlaybackStatus) ?? 'Stopped';
                                     const metadata = this._unpack(properties.Metadata) ?? {};
-                                    states.push({ player, status, metadata });
+                                    const position = this._unpack(properties.Position) ?? 0;
+                                    states.push({ player, status, metadata, position });
                                 } catch (_error) {
                                     // A player may disappear while the poll is in flight.
                                 }
@@ -146,14 +163,15 @@ export default class NotchBarExtension extends Extension {
                                     if (current)
                                         this._preferredPlayer = current.player;
                                     this._setNowPlaying(current?.player ?? null,
-                                        current?.status ?? 'Stopped', current?.metadata ?? {});
+                                        current?.status ?? 'Stopped', current?.metadata ?? {},
+                                        current?.position ?? 0);
                                 }
                             }
                         );
                     }
                 } catch (_error) {
                     if (this._enabled)
-                        this._setNowPlaying(null, 'Stopped', {});
+                        this._setNowPlaying(null, 'Stopped', {}, 0);
                 }
             }
         );
@@ -165,13 +183,15 @@ export default class NotchBarExtension extends Extension {
         return value;
     }
 
-    _setNowPlaying(player, status, metadata) {
+    _setNowPlaying(player, status, metadata, position = 0) {
         this._setMediaPlaying(status === 'Playing');
         this._currentTrack = {
             player,
             status,
             title: this._unpack(metadata['xesam:title']) || '',
             artist: this._unpack(metadata['xesam:artist']) || [],
+            duration: Number(this._unpack(metadata['mpris:length']) || 0),
+            position: Number(position || 0),
         };
         if (this._trackTitle) {
             this._trackTitle.set_text(this._currentTrack.title ||
@@ -184,7 +204,25 @@ export default class NotchBarExtension extends Extension {
             this._playerSelectButton?.get_child()?.set_text(
                 player ? `${this._playerLabel(player)}  ›` : 'Select player'
             );
+            this._refreshMediaProgress();
         }
+    }
+
+    _refreshMediaProgress() {
+        if (!this._currentTrack || !this._trackProgressFill)
+            return;
+        const duration = this._currentTrack.duration;
+        const position = Math.max(0, this._currentTrack.position);
+        const ratio = duration > 0 ? Math.max(0, Math.min(1, position / duration)) : 0;
+        const width = this._trackProgress.get_width() || 180;
+        this._trackProgressFill.set_width(Math.round(width * ratio));
+        this._trackPosition.set_text(this._formatDuration(position));
+        this._trackDuration.set_text(this._formatDuration(duration));
+    }
+
+    _formatDuration(microseconds) {
+        const seconds = Math.floor(microseconds / 1000000);
+        return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
     }
 
     _playerLabel(busName) {
@@ -194,7 +232,7 @@ export default class NotchBarExtension extends Extension {
             .replace(/[-_]/g, ' ');
     }
 
-    _callPlayer(method) {
+    _callPlayer(method, parameters = null) {
         const player = this._preferredPlayer;
         if (!player)
             return;
@@ -203,7 +241,7 @@ export default class NotchBarExtension extends Extension {
             '/org/mpris/MediaPlayer2',
             'org.mpris.MediaPlayer2.Player',
             method,
-            null,
+            parameters,
             null,
             Gio.DBusCallFlags.NONE,
             -1,
@@ -217,6 +255,143 @@ export default class NotchBarExtension extends Extension {
                 this._checkMediaPlayback();
             }
         );
+    }
+
+    _seekPlayer(offsetSeconds) {
+        if (!this._preferredPlayer)
+            return;
+        this._callPlayer('Seek', new GLib.Variant('(x)', [offsetSeconds * 1000000]));
+    }
+
+    _settingsChanged(key) {
+        if (key === 'card-width') {
+            this._cardWidth = this._settings.get_int('card-width');
+            if (this._card) {
+                this._card.set_width(this._cardWidth);
+                this._positionCard();
+            }
+        } else if (key === 'clock-format') {
+            this._refreshClock();
+        } else if (key === 'accent-color') {
+            this._trackProgressFill?.set_style(`background-color: ${this._settings.get_string('accent-color')}; border-radius: 2px;`);
+            if (this._calendarColumn)
+                this._renderCalendar();
+            this._refreshMediaProgress();
+        } else if (key === 'show-battery' && this._batteryLabel) {
+            this._batteryLabel.visible = this._settings.get_boolean('show-battery');
+            if (this._batteryLabel.visible)
+                this._refreshBattery();
+        } else if (key === 'dismiss-on-outside-click') {
+            this._syncOutsideClickHandler();
+        } else if (key === 'focus-duration') {
+            this._refreshFocusButton();
+        }
+    }
+
+    _refreshBattery() {
+        if (!this._batteryLabel || !this._settings?.get_boolean('show-battery')) {
+            if (this._batteryLabel)
+                this._batteryLabel.hide();
+            return;
+        }
+        Gio.DBus.system.call(
+            'org.freedesktop.UPower',
+            '/org/freedesktop/UPower/devices/DisplayDevice',
+            'org.freedesktop.DBus.Properties',
+            'GetAll',
+            new GLib.Variant('(s)', ['org.freedesktop.UPower.Device']),
+            new GLib.VariantType('(a{sv})'),
+            Gio.DBusCallFlags.NONE,
+            -1,
+            null,
+            (connection, result) => {
+                if (!this._batteryLabel || !this._settings?.get_boolean('show-battery'))
+                    return;
+                try {
+                    const properties = connection.call_finish(result).deep_unpack()[0];
+                    const percentage = Math.round(this._unpack(properties.Percentage));
+                    const state = this._unpack(properties.State);
+                    const stateText = state === 1 ? 'Charging' : state === 4 ? 'Fully charged' :
+                        state === 5 || state === 6 ? 'Plugged in' : 'On battery';
+                    this._batteryLabel.set_text(`Battery ${percentage}% · ${stateText}`);
+                    this._batteryLabel.show();
+                } catch (_error) {
+                    this._batteryLabel.set_text('Battery unavailable');
+                }
+            }
+        );
+    }
+
+    _toggleDoNotDisturb() {
+        this._notificationSettings.set_boolean(
+            'show-banners', !this._notificationSettings.get_boolean('show-banners')
+        );
+        this._refreshDoNotDisturbButton();
+    }
+
+    _refreshDoNotDisturbButton() {
+        if (!this._doNotDisturbButton)
+            return;
+        const enabled = !this._notificationSettings.get_boolean('show-banners');
+        this._doNotDisturbButton.get_child().set_text(`Focus mode: ${enabled ? 'On' : 'Off'}`);
+    }
+
+    _toggleFocusTimer() {
+        if (this._focusTimerId) {
+            GLib.Source.remove(this._focusTimerId);
+            this._focusTimerId = null;
+            this._focusRemaining = Math.max(0, this._focusEndTime - Math.floor(GLib.get_monotonic_time() / 1000000));
+            this._focusEndTime = null;
+            this._focusPaused = true;
+            this._refreshFocusButton(this._focusRemaining);
+            return;
+        }
+        const duration = this._focusRemaining ?? this._settings.get_int('focus-duration') * 60;
+        this._focusRemaining = duration;
+        this._focusSessionDuration = Math.ceil(duration / 60);
+        this._focusPaused = false;
+        this._focusEndTime = Math.floor(GLib.get_monotonic_time() / 1000000) + duration;
+        this._focusTimerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+            const remaining = this._focusEndTime - Math.floor(GLib.get_monotonic_time() / 1000000);
+            if (remaining <= 0) {
+                this._focusTimerId = null;
+                this._focusEndTime = null;
+                this._focusRemaining = null;
+                this._focusPaused = false;
+                if (Main.notify)
+                    Main.notify('Focus session complete', `Your ${this._focusSessionDuration}-minute session has ended.`);
+                this._focusSessionDuration = null;
+                this._refreshFocusButton();
+                return GLib.SOURCE_REMOVE;
+            }
+            this._refreshFocusButton(remaining);
+            return GLib.SOURCE_CONTINUE;
+        });
+        this._refreshFocusButton(duration);
+    }
+
+    _resetFocusTimer() {
+        if (this._focusTimerId)
+            GLib.Source.remove(this._focusTimerId);
+        this._focusTimerId = null;
+        this._focusEndTime = null;
+        this._focusRemaining = null;
+        this._focusPaused = false;
+        this._focusSessionDuration = null;
+        this._refreshFocusButton();
+    }
+
+    _refreshFocusButton(remaining = null) {
+        if (!this._focusButton)
+            return;
+        if (remaining === null && this._focusEndTime)
+            remaining = Math.max(0, this._focusEndTime - Math.floor(GLib.get_monotonic_time() / 1000000));
+        else if (remaining === null && this._focusRemaining !== null)
+            remaining = this._focusRemaining;
+        const label = remaining === null
+            ? `Start focus · ${this._settings.get_int('focus-duration')}m`
+            : `${this._focusPaused ? 'Resume' : 'Pause'} · ${String(Math.floor(remaining / 60)).padStart(2, '0')}:${String(remaining % 60).padStart(2, '0')}`;
+        this._focusButton.get_child().set_text(label);
     }
 
     _cyclePlayer() {
@@ -237,6 +412,10 @@ export default class NotchBarExtension extends Extension {
     _animateWaveform() {
         if (!this._mediaPlaying || !this._waveBars)
             return GLib.SOURCE_CONTINUE;
+        if (this._settings.get_boolean('reduce-motion')) {
+            this._waveBars.forEach(bar => bar.set_size(3, 6));
+            return GLib.SOURCE_CONTINUE;
+        }
         const t = GLib.get_monotonic_time() / 1000000;
         this._waveBars.forEach((bar, index) => {
             const wave = (Math.sin(t * 6 + index * 1.15) + 1) / 2;
@@ -246,11 +425,10 @@ export default class NotchBarExtension extends Extension {
     }
 
     _refreshClock() {
-        const now = GLib.DateTime.new_now_local();
         if (this._timeLabel)
-            this._timeLabel.set_text(now.format('%H:%M'));
+            this._timeLabel.set_text(this._formatTime());
         if (this._cardTime)
-            this._cardTime.set_text(now.format('%H:%M'));
+            this._cardTime.set_text(this._formatTime());
         if (this._cardDate) {
             const selected = GLib.DateTime.new_local(
                 this._calendarYear, this._calendarMonth, this._selectedDay, 12, 0, 0
@@ -260,7 +438,8 @@ export default class NotchBarExtension extends Extension {
     }
 
     _formatTime() {
-        return GLib.DateTime.new_now_local().format('%H:%M');
+        const format = this._settings?.get_string('clock-format') === '12h' ? '%I:%M %p' : '%H:%M';
+        return GLib.DateTime.new_now_local().format(format);
     }
 
     _toggleCard() {
@@ -276,9 +455,10 @@ export default class NotchBarExtension extends Extension {
         this._card = new St.BoxLayout({
             vertical: false,
             reactive: true,
+            can_focus: true,
             style: 'background-color: rgba(20, 22, 28, 0.97); border: 1px solid rgba(255,255,255,0.13); border-radius: 22px; padding: 22px;'
         });
-        this._card.set_size(CARD_WIDTH, CARD_HEIGHT);
+        this._card.set_size(this._cardWidth, CARD_HEIGHT);
 
         const clockColumn = new St.BoxLayout({
             vertical: true,
@@ -299,6 +479,13 @@ export default class NotchBarExtension extends Extension {
         clockColumn.add_child(clockCaption);
         clockColumn.add_child(this._cardTime);
         clockColumn.add_child(this._cardDate);
+        this._batteryLabel = new St.Label({
+            text: 'Battery…',
+            visible: this._settings.get_boolean('show-battery'),
+            style: 'color: #929aaa; font-size: 10px; margin-top: 7px;'
+        });
+        clockColumn.add_child(this._batteryLabel);
+        this._refreshBattery();
         clockColumn.add_child(new St.Widget({ y_expand: true }));
         clockColumn.add_child(this._makeButton('Today', 124, () => {
             const current = GLib.DateTime.new_now_local();
@@ -319,6 +506,22 @@ export default class NotchBarExtension extends Extension {
         this._sleepButton = this._makeButton('Sleep', 124, () => this._confirmSleep(),
             'background-color: rgba(255,255,255,0.06); border-radius: 12px; color: #c5cad4; margin-top: 8px;');
         clockColumn.add_child(this._sleepButton);
+        this._doNotDisturbButton = this._makeButton('Focus mode: Off', 124,
+            () => this._toggleDoNotDisturb(),
+            'background-color: rgba(255,255,255,0.06); border-radius: 12px; color: #c5cad4; margin-top: 8px;');
+        clockColumn.add_child(this._doNotDisturbButton);
+        this._focusButton = this._makeButton('Start focus', 124,
+            () => this._toggleFocusTimer(),
+            'background-color: rgba(255,255,255,0.06); border-radius: 12px; color: #c5cad4; margin-top: 8px;');
+        this._focusResetButton = this._makeButton('↺', 34,
+            () => this._resetFocusTimer(),
+            'background-color: rgba(255,255,255,0.06); border-radius: 10px; color: #c5cad4; margin-left: 5px; margin-top: 8px;');
+        const focusRow = new St.BoxLayout({ vertical: false });
+        focusRow.add_child(this._focusButton);
+        focusRow.add_child(this._focusResetButton);
+        clockColumn.add_child(focusRow);
+        this._refreshDoNotDisturbButton();
+        this._refreshFocusButton();
 
         this._card.add_child(clockColumn);
         this._calendarColumn = new St.BoxLayout({
@@ -328,54 +531,97 @@ export default class NotchBarExtension extends Extension {
         });
         this._card.add_child(this._calendarColumn);
         this._mediaPanel = new St.BoxLayout({
-            vertical: false,
-            style: 'padding: 0 0 12px 0; border-bottom: 1px solid rgba(255,255,255,0.10); margin-bottom: 10px;'
+            vertical: true,
+            style: 'padding: 0 0 10px 0; border-bottom: 1px solid rgba(255,255,255,0.10); margin-bottom: 8px;'
         });
-        const mediaText = new St.BoxLayout({ vertical: true, x_expand: true, style: 'min-width: 88px;' });
+        const mediaHeader = new St.BoxLayout({ vertical: false, x_expand: true });
+        const mediaText = new St.BoxLayout({ vertical: true, x_expand: true, style: 'min-width: 120px;' });
         this._trackTitle = new St.Label({
             text: 'Nothing playing',
-            style: 'color: #f1f3f8; font-size: 12px; font-weight: 700; max-width: 104px;'
+            style: 'color: #f1f3f8; font-size: 12px; font-weight: 700; max-width: 190px;'
         });
         this._trackArtist = new St.Label({
             text: 'Start playback in any app',
-            style: 'color: #9aa2b1; font-size: 10px; margin-top: 3px; max-width: 104px;'
+            style: 'color: #9aa2b1; font-size: 10px; margin-top: 3px; max-width: 190px;'
         });
         mediaText.add_child(this._trackTitle);
         mediaText.add_child(this._trackArtist);
-        this._mediaPanel.add_child(mediaText);
-        this._mediaPanel.add_child(this._makeButton('‹', 30, () => this._callPlayer('Previous'),
-            'background-color: rgba(255,255,255,0.08); border-radius: 10px; color: #e9ebf2; margin-left: 4px;'));
-        this._playPauseButton = this._makeButton('▶', 30, () => this._callPlayer('PlayPause'),
-            'background-color: rgba(255,255,255,0.08); border-radius: 10px; color: #e9ebf2; margin-left: 4px;');
-        this._mediaPanel.add_child(this._playPauseButton);
-        this._mediaPanel.add_child(this._makeButton('›', 30, () => this._callPlayer('Next'),
-            'background-color: rgba(255,255,255,0.08); border-radius: 10px; color: #e9ebf2; margin-left: 4px;'));
-        this._playerSelectButton = this._makeButton('Player  ›', 70, () => this._cyclePlayer(),
+        mediaHeader.add_child(mediaText);
+        this._playerSelectButton = this._makeButton('Player  ›', 68, () => this._cyclePlayer(),
             'background-color: rgba(255,255,255,0.06); border-radius: 10px; color: #9aa2b1; margin-left: 6px;');
-        this._playerSelectButton.set_size(70, 34);
-        this._mediaPanel.add_child(this._playerSelectButton);
+        this._playerSelectButton.set_size(68, 34);
+        mediaHeader.add_child(this._playerSelectButton);
+        this._mediaPanel.add_child(mediaHeader);
+        const mediaControls = new St.BoxLayout({ vertical: false, x_align: Clutter.ActorAlign.CENTER, style: 'margin-top: 6px;' });
+        mediaControls.add_child(this._makeButton('‹', 30, () => this._callPlayer('Previous'),
+            'background-color: rgba(255,255,255,0.08); border-radius: 10px; color: #e9ebf2; margin-left: 4px;'));
+        mediaControls.add_child(this._makeButton('−10', 36, () => this._seekPlayer(-10),
+            'background-color: rgba(255,255,255,0.06); border-radius: 10px; color: #c5cad4; margin-left: 4px;'));
+        this._playPauseButton = this._makeButton('▶', 34, () => this._callPlayer('PlayPause'),
+            'background-color: rgba(255,255,255,0.08); border-radius: 10px; color: #e9ebf2; margin-left: 4px;');
+        mediaControls.add_child(this._playPauseButton);
+        mediaControls.add_child(this._makeButton('+10', 36, () => this._seekPlayer(10),
+            'background-color: rgba(255,255,255,0.06); border-radius: 10px; color: #c5cad4; margin-left: 4px;'));
+        mediaControls.add_child(this._makeButton('›', 30, () => this._callPlayer('Next'),
+            'background-color: rgba(255,255,255,0.08); border-radius: 10px; color: #e9ebf2; margin-left: 4px;'));
+        this._mediaPanel.add_child(mediaControls);
+        const progressRow = new St.BoxLayout({ vertical: false, y_align: Clutter.ActorAlign.CENTER, style: 'margin-top: 6px; spacing: 6px;' });
+        this._trackPosition = new St.Label({ text: '0:00', style: 'color: #818898; font-size: 9px;' });
+        this._trackDuration = new St.Label({ text: '0:00', style: 'color: #818898; font-size: 9px;' });
+        this._trackProgress = new St.Widget({ x_expand: true, style: 'background-color: rgba(255,255,255,0.16); border-radius: 2px;' });
+        this._trackProgress.set_size(180, 4);
+        this._trackProgressFill = new St.Widget({ style: `background-color: ${this._settings.get_string('accent-color')}; border-radius: 2px;` });
+        this._trackProgressFill.set_size(0, 4);
+        this._trackProgress.add_child(this._trackProgressFill);
+        progressRow.add_child(this._trackPosition);
+        progressRow.add_child(this._trackProgress);
+        progressRow.add_child(this._trackDuration);
+        this._mediaPanel.add_child(progressRow);
         this._calendarColumn.insert_child_at_index(this._mediaPanel, 0);
         this._refreshClock();
         this._renderCalendar();
         this._checkMediaPlayback();
 
-        this._backdrop = new St.Widget({
-            name: 'notchbar-backdrop',
-            reactive: true,
-            can_focus: false,
-            style: 'background-color: rgba(0,0,0,0.001);'
-        });
-        this._backdrop.set_size(global.stage.get_width(), global.stage.get_height());
-        this._backdrop.connect('button-release-event', () => {
-            this._removeCard();
-            return Clutter.EVENT_STOP;
-        });
-        Main.layoutManager.addTopChrome(this._backdrop, { affectsStruts: false });
         Main.layoutManager.addTopChrome(this._card, {
             affectsStruts: false,
             trackFullscreen: true
         });
+        this._card.connect('key-press-event', (_actor, event) => {
+            if (event.get_key_symbol() === Clutter.KEY_Escape) {
+                this._removeCard();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        this._card.grab_key_focus();
         this._positionCard();
+        this._syncOutsideClickHandler();
+    }
+
+    _syncOutsideClickHandler() {
+        if (this._outsideClickId) {
+            global.stage.disconnect(this._outsideClickId);
+            this._outsideClickId = null;
+        }
+        if (!this._card || !this._settings.get_boolean('dismiss-on-outside-click'))
+            return;
+        this._outsideClickId = global.stage.connect('captured-event', (_stage, event) => {
+            if (event.type() !== Clutter.EventType.BUTTON_RELEASE &&
+                event.type() !== Clutter.EventType.TOUCH_END)
+                return Clutter.EVENT_PROPAGATE;
+            const [x, y] = event.get_coords();
+            const [cardX, cardY] = this._card.get_transformed_position();
+            const width = this._card.get_width();
+            const height = this._card.get_height();
+            const [notchX, notchY] = this._notch.get_transformed_position();
+            const overNotch = x >= notchX && x <= notchX + this._notch.get_width() &&
+                y >= notchY && y <= notchY + this._notch.get_height();
+            const overCard = x >= cardX && x <= cardX + width &&
+                y >= cardY && y <= cardY + height;
+            if (!overCard && !overNotch)
+                this._removeCard();
+            return Clutter.EVENT_PROPAGATE;
+        });
     }
 
     _makeButton(labelText, width, callback, style) {
@@ -456,7 +702,7 @@ export default class NotchBarExtension extends Extension {
                     this._calendarYear === today.get_year();
                 let style = 'background-color: transparent; border-radius: 12px; color: #d7dbe4;';
                 if (selected)
-                    style = 'background-color: #3478f6; border-radius: 12px; color: #ffffff;';
+                    style = `background-color: ${this._settings.get_string('accent-color')}; border-radius: 12px; color: #ffffff;`;
                 else if (isToday)
                     style = 'background-color: rgba(52,120,246,0.22); border-radius: 12px; color: #8db4ff;';
 
@@ -538,8 +784,8 @@ export default class NotchBarExtension extends Extension {
         const [notchX, notchY] = this._notch.get_transformed_position();
         const notchWidth = this._notch.get_width();
         const stageWidth = global.stage.get_width();
-        const desiredX = notchX + (notchWidth - CARD_WIDTH) / 2;
-        const x = Math.max(12, Math.min(stageWidth - CARD_WIDTH - 12, desiredX));
+        const desiredX = notchX + (notchWidth - this._cardWidth) / 2;
+        const x = Math.max(12, Math.min(stageWidth - this._cardWidth - 12, desiredX));
         const y = notchY + this._notch.get_height() + 8;
         this._card.set_position(Math.round(x), Math.round(y));
     }
@@ -553,10 +799,9 @@ export default class NotchBarExtension extends Extension {
             this._sleepConfirmTimer = null;
         }
         this._sleepButtonArmed = false;
-        if (this._backdrop) {
-            Main.layoutManager.removeChrome(this._backdrop);
-            this._backdrop.destroy();
-            this._backdrop = null;
+        if (this._outsideClickId) {
+            global.stage.disconnect(this._outsideClickId);
+            this._outsideClickId = null;
         }
         Main.layoutManager.removeChrome(this._card);
         this._card.destroy();
@@ -565,15 +810,23 @@ export default class NotchBarExtension extends Extension {
         this._cardDate = null;
         this._trackTitle = null;
         this._trackArtist = null;
+        this._trackPosition = null;
+        this._trackDuration = null;
+        this._trackProgress = null;
+        this._trackProgressFill = null;
         this._playPauseButton = null;
         this._playerSelectButton = null;
         this._mediaPanel = null;
+        this._batteryLabel = null;
+        this._doNotDisturbButton = null;
+        this._focusButton = null;
+        this._focusResetButton = null;
         this._sleepButton = null;
     }
 
     disable() {
         this._enabled = false;
-        for (const timer of [this._clockTimer, this._mediaPollTimer, this._waveTimer, this._sleepConfirmTimer]) {
+        for (const timer of [this._clockTimer, this._mediaPollTimer, this._waveTimer, this._sleepConfirmTimer, this._batteryTimer, this._focusTimerId]) {
             if (timer)
                 GLib.Source.remove(timer);
         }
@@ -581,6 +834,21 @@ export default class NotchBarExtension extends Extension {
         this._mediaPollTimer = null;
         this._waveTimer = null;
         this._sleepConfirmTimer = null;
+        this._batteryTimer = null;
+        this._focusTimerId = null;
+        this._focusEndTime = null;
+        this._focusRemaining = null;
+        this._focusPaused = false;
+        this._focusSessionDuration = null;
+        Main.wm.removeKeybinding('toggle-panel');
+        if (this._settingsChangedId) {
+            this._settings.disconnect(this._settingsChangedId);
+            this._settingsChangedId = null;
+        }
+        if (this._notificationChangedId) {
+            this._notificationSettings.disconnect(this._notificationChangedId);
+            this._notificationChangedId = null;
+        }
         if (this._monitorChangedId) {
             Main.layoutManager.disconnect(this._monitorChangedId);
             this._monitorChangedId = null;
@@ -611,5 +879,7 @@ export default class NotchBarExtension extends Extension {
         this._dateMenuContainer = null;
         this._dateMenuParent = null;
         this._centerBox = null;
+        this._settings = null;
+        this._notificationSettings = null;
     }
 }

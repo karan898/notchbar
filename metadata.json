@@ -3,5 +3,6 @@
   "name": "NotchBar",
   "description": "A centered GNOME panel for your clock, calendar, and music controls.",
   "shell-version": ["50"],
+  "settings-schema": "org.gnome.shell.extensions.notchbar",
   "url": "https://github.com/karan898/notchbar"
 }

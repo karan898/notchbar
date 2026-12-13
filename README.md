@@ -1,47 +1,52 @@
 # NotchBar for GNOME
 
-A compact, top-center panel for GNOME with a live clock, calendar, playback activity bars, notifications shortcut, screen lock, and a confirmed suspend action.
+A centered GNOME panel for the clock, calendar, music playback, battery, and focus controls.
 
-NotchBar is a standalone GNOME Shell extension. Media activity is read through the standard MPRIS D-Bus interface; Dynamic Music Pill is not required.
+NotchBar is a standalone GNOME Shell extension. Media activity and controls use MPRIS over D-Bus; Dynamic Music Pill is not required.
 
 ## Current status
 
-- Developed and currently used on Ubuntu with GNOME Shell 50.1.
-- GNOME Shell 50 is the only version listed as supported. Compatibility with other versions has not been tested.
-- The current implementation has no preferences window yet; its visual style and dimensions are fixed. The media panel offers basic MPRIS transport controls and cycles between detected players.
-- This repository is being prepared for public development. It is not yet submitted to extensions.gnome.org.
+- Developed on Ubuntu with GNOME Shell 50.1.
+- GNOME Shell 50 is the only declared supported version; other versions have not been tested.
+- The popup has preferences for clock format, accent color, width, reduced motion, outside-click dismissal, battery visibility, and focus-session length.
+- Release checklist and remaining work are in [FEATURES.md](FEATURES.md).
+- The project is public on GitHub. It has not been submitted to extensions.gnome.org.
 
 ## Features
 
-- Centered notch-style clock and calendar card
-- Month navigation and selected date
-- Colored playback activity bars while an MPRIS player is playing
-- Now-playing track and artist with play/pause, previous, next, and player cycling
-- Click-outside dismissal for the calendar card
-- Notifications shortcut
-- Screen lock shortcut
-- Suspend action with a second-click confirmation
+- Centered live clock and interactive calendar
+- Track title and artist, player cycling, previous/play/pause/next, 10-second seek, and progress display
+- Non-pink animated playback bars with reduced-motion option
+- Click-outside dismissal and Escape-to-close
+- Super+Alt+N shortcut to toggle the panel
+- Optional battery status from UPower
+- Do Not Disturb toggle and a configurable, pausable focus timer
+- Notifications, screen lock, and confirmed suspend controls
 
 ## Install from a checkout
 
-The extension needs GNOME Shell 50. To install it for the current user, copy this directory into GNOME's extension directory, using the UUID from `metadata.json` as the folder name, then enable it with Extension Manager or `gnome-extensions`.
+The extension requires GNOME Shell 50. Create a user extension directory named after the UUID in `metadata.json`, then copy the project files into it:
 
-The public extension ID is `notchbar@karan898.github.io`. Do not install this development package over the existing personal `macos-notch@karan.local` extension; the public and personal extensions are separate installs.
+```sh
+uuid="$(python3 -c 'import json; print(json.load(open("metadata.json"))["uuid"])')"
+install_dir="$HOME/.local/share/gnome-shell/extensions/$uuid"
+mkdir -p "$install_dir"
+cp extension.js prefs.js metadata.json "$install_dir/"
+cp -r schemas "$install_dir/"
+glib-compile-schemas "$install_dir/schemas"
+```
 
-## Roadmap
+Enable it with Extension Manager or `gnome-extensions enable notchbar@karan898.github.io`.
 
-The goal is a useful, configurable “Now” surface rather than a collection of unrelated toggles. Priorities for development:
+The public extension ID is `notchbar@karan898.github.io`. The author's personal `macos-notch@karan.local` install is separate.
 
-1. **Richer media panel:** album artwork, playback progress and seeking, queue details, and clear feedback when a player lacks a requested control.
-2. **Preferences:** accent palette, 12/24-hour clock, animation toggle, card width, auto-dismiss behavior, and optional widgets.
-3. **Useful glanceable widgets:** battery and charging status, active audio output and volume, and upcoming calendar events where GNOME exposes them reliably.
-4. **Focus tools:** a GNOME-compatible Do Not Disturb toggle and a configurable focus timer.
-5. **Accessibility and polish:** keyboard open/close shortcut, Escape dismissal, high-contrast mode, reduced-motion option, and responsive sizing for smaller displays.
-6. **Release engineering:** test GNOME Shell versions individually, add screenshots and translations, review cleanup/error paths, and submit a packaged ZIP for GNOME Extensions review.
+## Package
+
+Run `./package.sh` to create a ZIP named after the extension UUID for local installation or review.
 
 ## Development and maintenance
 
-This is GNOME Shell code and runs inside the desktop shell process. GNOME Shell updates can change internal APIs; support should only be declared for versions that have been tested. Before submitting to extensions.gnome.org, the maintainer must understand the code, be prepared to debug it, verify compatibility claims, and comply with the current review and licensing requirements.
+This code runs inside GNOME Shell. GNOME updates can change internal APIs, so compatibility claims should only include versions tested by the maintainer. Before submitting to extensions.gnome.org, review the current GNOME extension policies, verify compatibility, and be prepared to maintain the code.
 
 ## License
 
