@@ -9,10 +9,13 @@ import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 const NOTCH_WIDTH = 196;
 const NOTCH_HEIGHT = 28;
 const CARD_WIDTH = 540;
-const CARD_HEIGHT = 340;
+const CARD_HEIGHT = 430;
 
 export default class NotchBarExtension extends Extension {
     enable() {
+        this._enabled = true;
+        this._preferredPlayer = null;
+        this._playerNames = [];
         this._notch = new St.Button({
             name: 'notchbar-indicator',
             reactive: true,
@@ -107,44 +110,121 @@ export default class NotchBarExtension extends Extension {
                 try {
                     const names = connection.call_finish(result).deep_unpack()[0];
                     const players = names.filter(name => name.startsWith('org.mpris.MediaPlayer2.'));
+                    this._playerNames = players;
                     if (players.length === 0) {
-                        this._setMediaPlaying(false);
+                        this._preferredPlayer = null;
+                        this._setNowPlaying(null, 'Stopped', {});
                         return;
                     }
                     let remaining = players.length;
-                    let playing = false;
+                    const states = [];
                     for (const player of players) {
                         connection.call(
                             player,
                             '/org/mpris/MediaPlayer2',
                             'org.freedesktop.DBus.Properties',
-                            'Get',
-                            new GLib.Variant('(ss)', ['org.mpris.MediaPlayer2.Player', 'PlaybackStatus']),
-                            new GLib.VariantType('(v)'),
+                            'GetAll',
+                            new GLib.Variant('(s)', ['org.mpris.MediaPlayer2.Player']),
+                            new GLib.VariantType('(a{sv})'),
                             Gio.DBusCallFlags.NONE,
                             -1,
                             null,
                             (playerConnection, playerResult) => {
                                 try {
-                                    const statusVariant = playerConnection.call_finish(playerResult).deep_unpack()[0];
-                                    let status = statusVariant.deep_unpack();
-                                    if (status instanceof GLib.Variant)
-                                        status = status.deep_unpack();
-                                    playing ||= status === 'Playing';
+                                    const properties = playerConnection.call_finish(playerResult).deep_unpack()[0];
+                                    const status = this._unpack(properties.PlaybackStatus) ?? 'Stopped';
+                                    const metadata = this._unpack(properties.Metadata) ?? {};
+                                    states.push({ player, status, metadata });
                                 } catch (_error) {
                                     // A player may disappear while the poll is in flight.
                                 }
                                 remaining--;
-                                if (remaining === 0)
-                                    this._setMediaPlaying(playing);
+                                if (remaining === 0 && this._enabled) {
+                                    const preferred = states.find(item => item.player === this._preferredPlayer);
+                                    const current = preferred ??
+                                        states.find(item => item.status === 'Playing') ?? states[0];
+                                    if (current)
+                                        this._preferredPlayer = current.player;
+                                    this._setNowPlaying(current?.player ?? null,
+                                        current?.status ?? 'Stopped', current?.metadata ?? {});
+                                }
                             }
                         );
                     }
                 } catch (_error) {
-                    this._setMediaPlaying(false);
+                    if (this._enabled)
+                        this._setNowPlaying(null, 'Stopped', {});
                 }
             }
         );
+    }
+
+    _unpack(value) {
+        while (value instanceof GLib.Variant)
+            value = value.deep_unpack();
+        return value;
+    }
+
+    _setNowPlaying(player, status, metadata) {
+        this._setMediaPlaying(status === 'Playing');
+        this._currentTrack = {
+            player,
+            status,
+            title: this._unpack(metadata['xesam:title']) || '',
+            artist: this._unpack(metadata['xesam:artist']) || [],
+        };
+        if (this._trackTitle) {
+            this._trackTitle.set_text(this._currentTrack.title ||
+                (status === 'Playing' ? 'Playing media' : 'Nothing playing'));
+            const artists = Array.isArray(this._currentTrack.artist)
+                ? this._currentTrack.artist.join(', ')
+                : this._currentTrack.artist;
+            this._trackArtist.set_text(artists || (player ? this._playerLabel(player) : 'Start playback in any app'));
+            this._playPauseButton?.get_child()?.set_text(status === 'Playing' ? 'Ⅱ' : '▶');
+            this._playerSelectButton?.get_child()?.set_text(
+                player ? `${this._playerLabel(player)}  ›` : 'Select player'
+            );
+        }
+    }
+
+    _playerLabel(busName) {
+        if (!busName)
+            return 'Player';
+        return busName.replace('org.mpris.MediaPlayer2.', '').split('.')[0]
+            .replace(/[-_]/g, ' ');
+    }
+
+    _callPlayer(method) {
+        const player = this._preferredPlayer;
+        if (!player)
+            return;
+        Gio.DBus.session.call(
+            player,
+            '/org/mpris/MediaPlayer2',
+            'org.mpris.MediaPlayer2.Player',
+            method,
+            null,
+            null,
+            Gio.DBusCallFlags.NONE,
+            -1,
+            null,
+            (connection, result) => {
+                try {
+                    connection.call_finish(result);
+                } catch (_error) {
+                    // Player may have exited between the UI update and the command.
+                }
+                this._checkMediaPlayback();
+            }
+        );
+    }
+
+    _cyclePlayer() {
+        if (this._playerNames.length < 2)
+            return;
+        const currentIndex = this._playerNames.indexOf(this._preferredPlayer);
+        this._preferredPlayer = this._playerNames[(currentIndex + 1) % this._playerNames.length];
+        this._checkMediaPlayback();
     }
 
     _setMediaPlaying(playing) {
@@ -247,8 +327,37 @@ export default class NotchBarExtension extends Extension {
             style: 'padding-left: 20px;'
         });
         this._card.add_child(this._calendarColumn);
+        this._mediaPanel = new St.BoxLayout({
+            vertical: false,
+            style: 'padding: 0 0 12px 0; border-bottom: 1px solid rgba(255,255,255,0.10); margin-bottom: 10px;'
+        });
+        const mediaText = new St.BoxLayout({ vertical: true, x_expand: true, style: 'min-width: 88px;' });
+        this._trackTitle = new St.Label({
+            text: 'Nothing playing',
+            style: 'color: #f1f3f8; font-size: 12px; font-weight: 700; max-width: 104px;'
+        });
+        this._trackArtist = new St.Label({
+            text: 'Start playback in any app',
+            style: 'color: #9aa2b1; font-size: 10px; margin-top: 3px; max-width: 104px;'
+        });
+        mediaText.add_child(this._trackTitle);
+        mediaText.add_child(this._trackArtist);
+        this._mediaPanel.add_child(mediaText);
+        this._mediaPanel.add_child(this._makeButton('‹', 30, () => this._callPlayer('Previous'),
+            'background-color: rgba(255,255,255,0.08); border-radius: 10px; color: #e9ebf2; margin-left: 4px;'));
+        this._playPauseButton = this._makeButton('▶', 30, () => this._callPlayer('PlayPause'),
+            'background-color: rgba(255,255,255,0.08); border-radius: 10px; color: #e9ebf2; margin-left: 4px;');
+        this._mediaPanel.add_child(this._playPauseButton);
+        this._mediaPanel.add_child(this._makeButton('›', 30, () => this._callPlayer('Next'),
+            'background-color: rgba(255,255,255,0.08); border-radius: 10px; color: #e9ebf2; margin-left: 4px;'));
+        this._playerSelectButton = this._makeButton('Player  ›', 70, () => this._cyclePlayer(),
+            'background-color: rgba(255,255,255,0.06); border-radius: 10px; color: #9aa2b1; margin-left: 6px;');
+        this._playerSelectButton.set_size(70, 34);
+        this._mediaPanel.add_child(this._playerSelectButton);
+        this._calendarColumn.insert_child_at_index(this._mediaPanel, 0);
         this._refreshClock();
         this._renderCalendar();
+        this._checkMediaPlayback();
 
         this._backdrop = new St.Widget({
             name: 'notchbar-backdrop',
@@ -454,10 +563,16 @@ export default class NotchBarExtension extends Extension {
         this._card = null;
         this._cardTime = null;
         this._cardDate = null;
+        this._trackTitle = null;
+        this._trackArtist = null;
+        this._playPauseButton = null;
+        this._playerSelectButton = null;
+        this._mediaPanel = null;
         this._sleepButton = null;
     }
 
     disable() {
+        this._enabled = false;
         for (const timer of [this._clockTimer, this._mediaPollTimer, this._waveTimer, this._sleepConfirmTimer]) {
             if (timer)
                 GLib.Source.remove(timer);

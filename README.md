@@ -8,7 +8,7 @@ NotchBar is a standalone GNOME Shell extension. Media activity is read through t
 
 - Developed and currently used on Ubuntu with GNOME Shell 50.1.
 - GNOME Shell 50 is the only version listed as supported. Compatibility with other versions has not been tested.
-- The current implementation has no preferences window yet; its visual style and dimensions are fixed.
+- The current implementation has no preferences window yet; its visual style and dimensions are fixed. The media panel offers basic MPRIS transport controls and cycles between detected players.
 - This repository is being prepared for public development. It is not yet submitted to extensions.gnome.org.
 
 ## Features
@@ -16,6 +16,7 @@ NotchBar is a standalone GNOME Shell extension. Media activity is read through t
 - Centered notch-style clock and calendar card
 - Month navigation and selected date
 - Colored playback activity bars while an MPRIS player is playing
+- Now-playing track and artist with play/pause, previous, next, and player cycling
 - Click-outside dismissal for the calendar card
 - Notifications shortcut
 - Screen lock shortcut
@@ -25,13 +26,13 @@ NotchBar is a standalone GNOME Shell extension. Media activity is read through t
 
 The extension needs GNOME Shell 50. To install it for the current user, copy this directory into GNOME's extension directory, using the UUID from `metadata.json` as the folder name, then enable it with Extension Manager or `gnome-extensions`.
 
-The public UUID and repository URL still need to be set to the maintainer's verified GitHub account before distribution. Do not install this development package over the existing personal `macos-notch@karan.local` extension.
+The public extension ID is `notchbar@karan898.github.io`. Do not install this development package over the existing personal `macos-notch@karan.local` extension; the public and personal extensions are separate installs.
 
 ## Roadmap
 
 The goal is a useful, configurable “Now” surface rather than a collection of unrelated toggles. Priorities for development:
 
-1. **Real media controls:** current track, artist, artwork, play/pause, previous/next, and player selection through MPRIS.
+1. **Richer media panel:** album artwork, playback progress and seeking, queue details, and clear feedback when a player lacks a requested control.
 2. **Preferences:** accent palette, 12/24-hour clock, animation toggle, card width, auto-dismiss behavior, and optional widgets.
 3. **Useful glanceable widgets:** battery and charging status, active audio output and volume, and upcoming calendar events where GNOME exposes them reliably.
 4. **Focus tools:** a GNOME-compatible Do Not Disturb toggle and a configurable focus timer.
