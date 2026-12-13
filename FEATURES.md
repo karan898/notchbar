@@ -23,10 +23,10 @@ Keep this as the project’s feature backlog. Check an item only after its imple
 - [x] Album thumbnail in the collapsed notch; middle-click toggles playback and scroll changes tracks
 - [x] Black-glass and high-contrast themes
 - [x] Compact layout preference
-- [ ] Album artwork in the expanded player card
-- [ ] Clear feedback for unsupported media controls
-- [ ] Player queue details
-- [ ] In-card audio output-device picker
+- [x] Album artwork in the expanded player card
+- [x] Clear feedback when the active player does not support a requested control
+- [x] Queue details when exposed by the active MPRIS player
+- [x] In-card audio output-device picker, with GNOME Sound settings fallback
 - [ ] Further responsive layout and theme-contrast refinements
 
 ## Release checklist

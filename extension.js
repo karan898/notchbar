@@ -175,7 +175,10 @@ export default class NotchBarExtension extends Extension {
                                     const status = this._unpack(properties.PlaybackStatus) ?? 'Stopped';
                                     const metadata = this._unpack(properties.Metadata) ?? {};
                                     const position = this._unpack(properties.Position) ?? 0;
-                                    states.push({ player, status, metadata, position });
+                                    const capabilities = {};
+                                    for (const key of ['CanControl', 'CanPlay', 'CanPause', 'CanGoNext', 'CanGoPrevious', 'CanSeek'])
+                                        capabilities[key] = this._unpack(properties[key]) ?? false;
+                                    states.push({ player, status, metadata, position, capabilities });
                                 } catch (_error) {
                                     // A player may disappear while the poll is in flight.
                                 }
@@ -188,7 +191,7 @@ export default class NotchBarExtension extends Extension {
                                         this._preferredPlayer = current.player;
                                     this._setNowPlaying(current?.player ?? null,
                                         current?.status ?? 'Stopped', current?.metadata ?? {},
-                                        current?.position ?? 0);
+                                        current?.position ?? 0, current?.capabilities ?? {});
                                 }
                             }
                         );
@@ -207,7 +210,7 @@ export default class NotchBarExtension extends Extension {
         return value;
     }
 
-    _setNowPlaying(player, status, metadata, position = 0) {
+    _setNowPlaying(player, status, metadata, position = 0, capabilities = {}) {
         this._setMediaPlaying(status === 'Playing');
         this._currentTrack = {
             player,
@@ -217,6 +220,7 @@ export default class NotchBarExtension extends Extension {
             duration: Number(this._unpack(metadata['mpris:length']) || 0),
             position: Number(position || 0),
             artUrl: this._unpack(metadata['mpris:artUrl']) || '',
+            capabilities,
         };
         this._notchArtwork.visible = status === 'Playing';
         if (status === 'Playing' && this._currentTrack.artUrl) {
@@ -297,6 +301,14 @@ export default class NotchBarExtension extends Extension {
         const player = this._preferredPlayer;
         if (!player)
             return;
+        const capability = {
+            Previous: 'CanGoPrevious', Next: 'CanGoNext', Seek: 'CanSeek',
+            Play: 'CanPlay', Pause: 'CanPause', PlayPause: this._currentTrack?.status === 'Playing' ? 'CanPause' : 'CanPlay',
+        }[method];
+        if (capability && this._currentTrack?.capabilities?.[capability] === false) {
+            Main.notify('Media control unavailable', `${this._playerLabel(player)} does not support ${method}.`);
+            return;
+        }
         Gio.DBus.session.call(
             player,
             '/org/mpris/MediaPlayer2',
@@ -366,6 +378,47 @@ export default class NotchBarExtension extends Extension {
         this._volumeSink = sink;
         if (sink)
             this._volumeSlider.value = sink.is_muted ? 0 : sink.volume / this._mixerControl.get_vol_max_norm();
+    }
+
+    _toggleQueue() {
+        if (!this._queueList)
+            return;
+        this._queueList.visible = !this._queueList.visible;
+        if (!this._queueList.visible || !this._preferredPlayer)
+            return;
+        this._queueList.destroy_all_children();
+        this._queueList.add_child(new St.Label({ text: 'QUEUE', style: 'color: #8992a2; font-size: 9px; font-weight: 700;' }));
+        Gio.DBus.session.call(this._preferredPlayer, '/org/mpris/MediaPlayer2',
+            'org.freedesktop.DBus.Properties', 'GetAll',
+            new GLib.Variant('(s)', ['org.mpris.MediaPlayer2.TrackList']),
+            new GLib.VariantType('(a{sv})'), Gio.DBusCallFlags.NONE, 2000, null,
+            (connection, result) => {
+                try {
+                    const properties = connection.call_finish(result).deep_unpack()[0];
+                    const trackIds = this._unpack(properties.Tracks) || [];
+                    if (!trackIds.length) {
+                        this._queueList?.add_child(new St.Label({ text: 'This player does not expose a queue.', style: 'color: #9aa2b1; font-size: 10px;' }));
+                        return;
+                    }
+                    connection.call(this._preferredPlayer, '/org/mpris/MediaPlayer2',
+                        'org.mpris.MediaPlayer2.TrackList', 'GetTracksMetadata',
+                        new GLib.Variant('(ao)', [trackIds.slice(0, 5)]),
+                        new GLib.VariantType('(aa{sv})'), Gio.DBusCallFlags.NONE, 2000, null,
+                        (metadataConnection, metadataResult) => {
+                            try {
+                                const items = metadataConnection.call_finish(metadataResult).deep_unpack()[0];
+                                for (const item of items.slice(0, 5)) {
+                                    const title = this._unpack(this._unpack(item)['xesam:title']) || 'Untitled';
+                                    this._queueList?.add_child(new St.Label({ text: title, style: 'color: #c5cad4; font-size: 10px; margin-top: 3px;' }));
+                                }
+                            } catch (_error) {
+                                this._queueList?.add_child(new St.Label({ text: 'Queue details unavailable.', style: 'color: #9aa2b1; font-size: 10px;' }));
+                            }
+                        });
+                } catch (_error) {
+                    this._queueList?.add_child(new St.Label({ text: 'This player does not expose a queue.', style: 'color: #9aa2b1; font-size: 10px;' }));
+                }
+            });
     }
 
     _updateUpcomingEvents() {
@@ -721,9 +774,18 @@ export default class NotchBarExtension extends Extension {
         });
         audioRow.add_child(this._volumeSlider);
         audioRow.add_child(this._makeButton('Output', 58, () => {
-            Gio.Subprocess.new(['gnome-control-center', 'sound'], Gio.SubprocessFlags.NONE);
+            const outputMenu = Main.panel.statusArea.quickSettings?._volume?._output?.menu;
+            if (outputMenu)
+                outputMenu.open();
+            else
+                Gio.Subprocess.new(['gnome-control-center', 'sound'], Gio.SubprocessFlags.NONE);
         }, 'background-color: rgba(255,255,255,0.07); border-radius: 9px; color: #c5cad4;'));
         this._mediaPanel.add_child(audioRow);
+        const queueButton = this._makeButton('Queue', 62, () => this._toggleQueue(),
+            'background-color: rgba(255,255,255,0.07); border-radius: 9px; color: #c5cad4; margin-top: 6px;');
+        this._mediaPanel.add_child(queueButton);
+        this._queueList = new St.BoxLayout({ vertical: true, visible: false, style: 'margin-top: 5px;' });
+        this._mediaPanel.add_child(this._queueList);
         this._syncVolumeSlider();
         this._calendarColumn.insert_child_at_index(this._mediaPanel, 0);
         this._calendarColumn.add_child(this._eventsList);
@@ -978,6 +1040,7 @@ export default class NotchBarExtension extends Extension {
         this._playPauseButton = null;
         this._playerSelectButton = null;
         this._mediaPanel = null;
+        this._queueList = null;
         this._volumeSlider = null;
         this._volumeSink = null;
         if (this._eventSource) {
