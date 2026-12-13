@@ -192,6 +192,7 @@ export default class NotchBarExtension extends Extension {
             artist: this._unpack(metadata['xesam:artist']) || [],
             duration: Number(this._unpack(metadata['mpris:length']) || 0),
             position: Number(position || 0),
+            artUrl: this._unpack(metadata['mpris:artUrl']) || '',
         };
         if (this._trackTitle) {
             this._trackTitle.set_text(this._currentTrack.title ||
@@ -200,12 +201,35 @@ export default class NotchBarExtension extends Extension {
                 ? this._currentTrack.artist.join(', ')
                 : this._currentTrack.artist;
             this._trackArtist.set_text(artists || (player ? this._playerLabel(player) : 'Start playback in any app'));
+            this._loadAlbumArt(this._currentTrack.artUrl);
             this._playPauseButton?.get_child()?.set_text(status === 'Playing' ? 'Ⅱ' : '▶');
             this._playerSelectButton?.get_child()?.set_text(
                 player ? `${this._playerLabel(player)}  ›` : 'Select player'
             );
             this._refreshMediaProgress();
         }
+    }
+
+    _loadAlbumArt(uri) {
+        if (!this._albumArt)
+            return;
+        this._albumArtGeneration = (this._albumArtGeneration ?? 0) + 1;
+        const generation = this._albumArtGeneration;
+        if (!uri) {
+            this._albumArt.set_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 26,
+                style: 'color: #aab3c2;' }));
+            return;
+        }
+        St.TextureCache.get_default().load_uri_async(uri, 56, 56, 1, null, (cache, result) => {
+            try {
+                const [content] = cache.load_uri_async_finish(result);
+                if (generation === this._albumArtGeneration && this._albumArt)
+                    this._albumArt.set_child(new St.Widget({ content }));
+            } catch (_error) {
+                if (generation === this._albumArtGeneration && this._albumArt)
+                    this._albumArt.set_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 26 }));
+            }
+        });
     }
 
     _refreshMediaProgress() {
@@ -546,6 +570,14 @@ export default class NotchBarExtension extends Extension {
         });
         mediaText.add_child(this._trackTitle);
         mediaText.add_child(this._trackArtist);
+        this._albumArt = new St.Bin({
+            width: 56,
+            height: 56,
+            style: 'background-color: rgba(255,255,255,0.08); border-radius: 10px; margin-right: 9px;'
+        });
+        this._albumArt.set_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 26,
+            style: 'color: #aab3c2;' }));
+        mediaHeader.add_child(this._albumArt);
         mediaHeader.add_child(mediaText);
         this._playerSelectButton = this._makeButton('Player  ›', 68, () => this._cyclePlayer(),
             'background-color: rgba(255,255,255,0.06); border-radius: 10px; color: #9aa2b1; margin-left: 6px;');
@@ -568,10 +600,10 @@ export default class NotchBarExtension extends Extension {
         const progressRow = new St.BoxLayout({ vertical: false, y_align: Clutter.ActorAlign.CENTER, style: 'margin-top: 6px; spacing: 6px;' });
         this._trackPosition = new St.Label({ text: '0:00', style: 'color: #818898; font-size: 9px;' });
         this._trackDuration = new St.Label({ text: '0:00', style: 'color: #818898; font-size: 9px;' });
-        this._trackProgress = new St.Widget({ x_expand: true, style: 'background-color: rgba(255,255,255,0.16); border-radius: 2px;' });
-        this._trackProgress.set_size(180, 4);
-        this._trackProgressFill = new St.Widget({ style: `background-color: ${this._settings.get_string('accent-color')}; border-radius: 2px;` });
-        this._trackProgressFill.set_size(0, 4);
+        this._trackProgress = new St.Widget({ x_expand: true, style: 'height: 3px; min-height: 3px; max-height: 3px; background-color: rgba(255,255,255,0.18); border-radius: 2px; padding: 0; border-width: 0;' });
+        this._trackProgress.set_size(180, 3);
+        this._trackProgressFill = new St.Widget({ style: `height: 3px; min-height: 3px; max-height: 3px; background-color: ${this._settings.get_string('accent-color')}; border-radius: 2px; padding: 0; border-width: 0;` });
+        this._trackProgressFill.set_size(0, 3);
         this._trackProgress.add_child(this._trackProgressFill);
         progressRow.add_child(this._trackPosition);
         progressRow.add_child(this._trackProgress);
@@ -582,6 +614,20 @@ export default class NotchBarExtension extends Extension {
         this._renderCalendar();
         this._checkMediaPlayback();
 
+        if (this._settings.get_boolean('dismiss-on-outside-click')) {
+            this._backdrop = new St.Widget({
+                name: 'notchbar-dismiss-backdrop',
+                reactive: true,
+                can_focus: false,
+                style: 'background-color: rgba(0,0,0,0.001);'
+            });
+            this._backdrop.set_size(global.stage.get_width(), global.stage.get_height());
+            this._backdrop.connect('button-release-event', () => {
+                this._removeCard();
+                return Clutter.EVENT_STOP;
+            });
+            Main.layoutManager.addTopChrome(this._backdrop, { affectsStruts: false });
+        }
         Main.layoutManager.addTopChrome(this._card, {
             affectsStruts: false,
             trackFullscreen: true
@@ -595,33 +641,13 @@ export default class NotchBarExtension extends Extension {
         });
         this._card.grab_key_focus();
         this._positionCard();
-        this._syncOutsideClickHandler();
     }
 
     _syncOutsideClickHandler() {
-        if (this._outsideClickId) {
-            global.stage.disconnect(this._outsideClickId);
-            this._outsideClickId = null;
-        }
-        if (!this._card || !this._settings.get_boolean('dismiss-on-outside-click'))
+        if (!this._card)
             return;
-        this._outsideClickId = global.stage.connect('captured-event', (_stage, event) => {
-            if (event.type() !== Clutter.EventType.BUTTON_RELEASE &&
-                event.type() !== Clutter.EventType.TOUCH_END)
-                return Clutter.EVENT_PROPAGATE;
-            const [x, y] = event.get_coords();
-            const [cardX, cardY] = this._card.get_transformed_position();
-            const width = this._card.get_width();
-            const height = this._card.get_height();
-            const [notchX, notchY] = this._notch.get_transformed_position();
-            const overNotch = x >= notchX && x <= notchX + this._notch.get_width() &&
-                y >= notchY && y <= notchY + this._notch.get_height();
-            const overCard = x >= cardX && x <= cardX + width &&
-                y >= cardY && y <= cardY + height;
-            if (!overCard && !overNotch)
-                this._removeCard();
-            return Clutter.EVENT_PROPAGATE;
-        });
+        this._removeCard();
+        this._toggleCard();
     }
 
     _makeButton(labelText, width, callback, style) {
@@ -799,9 +825,10 @@ export default class NotchBarExtension extends Extension {
             this._sleepConfirmTimer = null;
         }
         this._sleepButtonArmed = false;
-        if (this._outsideClickId) {
-            global.stage.disconnect(this._outsideClickId);
-            this._outsideClickId = null;
+        if (this._backdrop) {
+            Main.layoutManager.removeChrome(this._backdrop);
+            this._backdrop.destroy();
+            this._backdrop = null;
         }
         Main.layoutManager.removeChrome(this._card);
         this._card.destroy();
