@@ -52,7 +52,7 @@ export default class NotchBarExtension extends Extension {
             vertical: false,
             visible: false,
             y_align: Clutter.ActorAlign.CENTER,
-            style: 'spacing: 3px; margin-right: 12px;'
+            style: 'spacing: 3px; margin-left: 16px; margin-right: 6px;'
         });
         this._waveBars = [];
         const waveColors = ['#34d399', '#2dd4bf', '#22d3ee', '#38bdf8', '#818cf8'];
@@ -221,9 +221,13 @@ export default class NotchBarExtension extends Extension {
             return;
         }
         try {
-            const image = St.TextureCache.get_default().load_uri_async(uri, 56, 56, 1);
+            const icon = new St.Icon({
+                gicon: Gio.FileIcon.new(Gio.File.new_for_uri(uri)),
+                icon_size: 56,
+                style: 'border-radius: 8px;'
+            });
             if (generation === this._albumArtGeneration && this._albumArt)
-                this._albumArt.set_child(image);
+                this._albumArt.set_child(icon);
         } catch (_error) {
             this._albumArt.set_child(new St.Icon({ icon_name: 'audio-x-generic-symbolic', icon_size: 26 }));
         }
@@ -368,7 +372,8 @@ export default class NotchBarExtension extends Extension {
             return;
         }
         const configuredMinutes = Number(this._settings.get_int('focus-duration'));
-        const duration = this._focusRemaining ??
+        const savedRemaining = Number(this._focusRemaining);
+        const duration = Number.isFinite(savedRemaining) && savedRemaining > 0 ? savedRemaining :
             (Number.isFinite(configuredMinutes) && configuredMinutes > 0 ? configuredMinutes : 25) * 60;
         this._focusRemaining = duration;
         this._focusSessionDuration = Math.ceil(duration / 60);
@@ -415,6 +420,10 @@ export default class NotchBarExtension extends Extension {
             remaining = Math.max(0, this._focusEndTime - Math.floor(GLib.get_monotonic_time() / 1000000));
         else if (remaining === null && this._focusRemaining !== null)
             remaining = this._focusRemaining;
+        if (remaining !== null && !Number.isFinite(Number(remaining))) {
+            this._resetFocusTimer();
+            return;
+        }
         const label = remaining === null
             ? `Start focus · ${this._settings.get_int('focus-duration')}m`
             : `${this._focusPaused ? 'Resume' : 'Pause'} · ${String(Math.floor(remaining / 60)).padStart(2, '0')}:${String(remaining % 60).padStart(2, '0')}`;
@@ -523,8 +532,9 @@ export default class NotchBarExtension extends Extension {
             this._renderCalendar();
         }, 'background-color: rgba(255,255,255,0.09); border-radius: 12px; color: #e9ebf2;'));
         clockColumn.add_child(this._makeButton('Notifications', 124, () => {
-            if (Main.messageTray && typeof Main.messageTray.toggle === 'function')
-                Main.messageTray.toggle();
+            const dateMenu = Main.panel.statusArea.dateMenu;
+            if (dateMenu?.menu?.toggle)
+                dateMenu.menu.toggle();
         }, 'background-color: rgba(255,255,255,0.06); border-radius: 12px; color: #c5cad4; margin-top: 8px;'));
         clockColumn.add_child(this._makeButton('Lock', 124, () => {
             if (Main.screenShield && typeof Main.screenShield.lock === 'function')
@@ -603,9 +613,9 @@ export default class NotchBarExtension extends Extension {
         const progressRow = new St.BoxLayout({ vertical: false, y_align: Clutter.ActorAlign.CENTER, style: 'margin-top: 6px; spacing: 6px;' });
         this._trackPosition = new St.Label({ text: '0:00', style: 'color: #818898; font-size: 9px;' });
         this._trackDuration = new St.Label({ text: '0:00', style: 'color: #818898; font-size: 9px;' });
-        this._trackProgress = new St.Widget({ x_expand: true, style: 'background-color: rgba(255,255,255,0.18); border-radius: 2px; padding: 0; border-width: 0;' });
+        this._trackProgress = new St.Widget({ x_expand: true, y_expand: false, y_align: Clutter.ActorAlign.CENTER, style: 'height: 2px; min-height: 2px; max-height: 2px; background-color: rgba(255,255,255,0.20); border-radius: 1px; padding: 0; margin: 0; border-width: 0;' });
         this._trackProgress.set_size(180, 2);
-        this._trackProgressFill = new St.Widget({ style: `background-color: ${this._settings.get_string('accent-color')}; border-radius: 2px; padding: 0; border-width: 0;` });
+        this._trackProgressFill = new St.Widget({ y_expand: false, style: `height: 2px; min-height: 2px; max-height: 2px; background-color: ${this._settings.get_string('accent-color')}; border-radius: 1px; padding: 0; margin: 0; border-width: 0;` });
         this._trackProgressFill.set_size(0, 2);
         this._trackProgress.add_child(this._trackProgressFill);
         progressRow.add_child(this._trackPosition);
