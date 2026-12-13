@@ -21,6 +21,10 @@ export default class NotchBarExtension extends Extension {
         this._preferredPlayer = null;
         this._playerNames = [];
         this._settings = this.getSettings();
+        this._clipboard = St.Clipboard.get_default();
+        this._clipboardItems = [];
+        this._clipboardLastText = null;
+        this._clipboardReadPending = false;
         this._notificationSettings = new Gio.Settings({ schema_id: 'org.gnome.desktop.notifications' });
         this._notificationChangedId = this._notificationSettings.connect('changed::show-banners',
             () => this._refreshDoNotDisturbButton());
@@ -30,6 +34,10 @@ export default class NotchBarExtension extends Extension {
         });
         this._installToggleKeybinding();
         this._installClipboardKeybinding();
+        this._clipboardPollTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+            this._pollClipboard();
+            return GLib.SOURCE_CONTINUE;
+        });
         this._mixerControl = getMixerControl();
         this._mixerDefaultSinkId = this._mixerControl.connect('default-sink-changed', () => this._syncVolumeSlider());
         this._notch = new St.Button({
@@ -377,23 +385,121 @@ export default class NotchBarExtension extends Extension {
 
     _installClipboardKeybinding() {
         Main.wm.addKeybinding('clipboard-history-shortcut', this._settings,
-            Meta.KeyBindingFlags.NONE, Shell.ActionMode.ALL, () => this._openClipboardHistory());
+            Meta.KeyBindingFlags.NONE, Shell.ActionMode.ALL, () => this._toggleClipboardHistory());
     }
 
-    _openClipboardHistory() {
+    _pollClipboard() {
+        if (!this._clipboard || this._clipboardReadPending)
+            return;
+        this._clipboardReadPending = true;
+        this._clipboard.get_text(St.ClipboardType.CLIPBOARD, (_clipboard, text) => {
+            this._clipboardReadPending = false;
+            if (!this._enabled || typeof text !== 'string' || !text.trim() || text === this._clipboardLastText)
+                return;
+            this._clipboardLastText = text;
+            if (text.length > 100_000)
+                return;
+            this._clipboardItems = [text, ...this._clipboardItems.filter(item => item !== text)].slice(0, 30);
+            this._refreshClipboardPanel();
+        });
+    }
+
+    _toggleClipboardHistory() {
+        if (this._clipboardPanel) {
+            this._closeClipboardHistory();
+            return;
+        }
         if (this._card)
             this._removeCard();
-        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 180, () => {
-            const indicator = Main.panel.statusArea.clipboardIndicator ??
-                Object.values(Main.panel.statusArea).find(item =>
-                    item?.constructor?.name === 'ClipboardIndicator');
-            if (indicator?.menu?.toggle)
-                indicator.menu.toggle();
-            else
-                Main.notify('Clipboard history unavailable',
-                    'Enable GNOME Clipboard Indicator to use clipboard history.');
-            return GLib.SOURCE_REMOVE;
+        this._pollClipboard();
+
+        this._clipboardBackdrop = new St.Widget({
+            name: 'notchbar-clipboard-backdrop', reactive: true,
+            style: 'background-color: rgba(0,0,0,0.001);'
         });
+        this._clipboardBackdrop.set_size(global.stage.get_width(), global.stage.get_height());
+        this._clipboardBackdrop.connect('button-release-event', () => {
+            this._closeClipboardHistory();
+            return Clutter.EVENT_STOP;
+        });
+        Main.layoutManager.addTopChrome(this._clipboardBackdrop, { affectsStruts: false });
+
+        this._clipboardPanel = new St.BoxLayout({
+            vertical: true, reactive: true, can_focus: true,
+            style: 'background-color: rgba(5,7,11,0.94); border: 1px solid rgba(255,255,255,0.16); border-radius: 18px; padding: 14px; box-shadow: 0 12px 36px rgba(0,0,0,0.48);'
+        });
+        const panelWidth = Math.min(380, global.stage.get_width() - 24);
+        this._clipboardPanel.set_size(panelWidth, Math.min(430, global.stage.get_height() - 48));
+        const header = new St.BoxLayout({ vertical: false, style: 'spacing: 8px; margin-bottom: 8px;' });
+        const title = new St.Label({ text: 'Clipboard history', x_expand: true,
+            style: 'font-size: 15px; font-weight: 700; color: #f2f4f8;' });
+        header.add_child(title);
+        const clearButton = this._makeButton('Clear', 58, () => {
+            this._clipboardItems = [];
+            this._refreshClipboardPanel();
+        }, 'background-color: rgba(255,255,255,0.08); border-radius: 9px; color: #c5cad4;');
+        header.add_child(clearButton);
+        const closeButton = this._makeButton('×', 34, () => this._closeClipboardHistory(),
+            'background-color: rgba(255,255,255,0.08); border-radius: 9px; color: #c5cad4;');
+        header.add_child(closeButton);
+        this._clipboardPanel.add_child(header);
+        this._clipboardHint = new St.Label({ text: 'Up to 30 text entries · stored for this session',
+            style: 'font-size: 10px; color: #929aaa; margin-bottom: 8px;' });
+        this._clipboardPanel.add_child(this._clipboardHint);
+        this._clipboardList = new St.BoxLayout({ vertical: true, style: 'spacing: 6px;' });
+        const scroll = new St.ScrollView({ hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC, overlay_scrollbars: true,
+            style: 'min-height: 80px;', child: this._clipboardList });
+        this._clipboardPanel.add_child(scroll);
+        Main.layoutManager.addTopChrome(this._clipboardPanel, { affectsStruts: false, trackFullscreen: true });
+        const x = Math.round((global.stage.get_width() - panelWidth) / 2);
+        this._clipboardPanel.set_position(Math.max(8, x), 42);
+        this._refreshClipboardPanel();
+        this._clipboardPanel.grab_key_focus();
+        this._clipboardPanel.connect('key-press-event', (_actor, event) => {
+            if (event.get_key_symbol() === Clutter.KEY_Escape) {
+                this._closeClipboardHistory();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+
+    _refreshClipboardPanel() {
+        if (!this._clipboardList)
+            return;
+        for (const child of this._clipboardList.get_children())
+            child.destroy();
+        if (!this._clipboardItems.length) {
+            this._clipboardList.add_child(new St.Label({ text: 'Copy some text to start your history.',
+                style: 'color: #929aaa; padding: 14px 6px;' }));
+            return;
+        }
+        for (const value of this._clipboardItems) {
+            const preview = value.replace(/\s+/g, ' ').trim();
+            const label = preview.length > 100 ? `${preview.slice(0, 97)}…` : preview;
+            const row = this._makeButton(label || '(empty text)', Math.max(220, this._clipboardPanel.get_width() - 32), () => {
+                this._clipboard.set_text(St.ClipboardType.CLIPBOARD, value);
+                this._clipboardLastText = value;
+                this._closeClipboardHistory();
+            }, 'background-color: rgba(255,255,255,0.07); border-radius: 9px; color: #d9dce4; padding: 0 10px;');
+            this._clipboardList.add_child(row);
+        }
+    }
+
+    _closeClipboardHistory() {
+        if (this._clipboardBackdrop) {
+            Main.layoutManager.removeChrome(this._clipboardBackdrop);
+            this._clipboardBackdrop.destroy();
+            this._clipboardBackdrop = null;
+        }
+        if (this._clipboardPanel) {
+            Main.layoutManager.removeChrome(this._clipboardPanel);
+            this._clipboardPanel.destroy();
+            this._clipboardPanel = null;
+            this._clipboardList = null;
+            this._clipboardHint = null;
+        }
     }
 
     _syncVolumeSlider() {
@@ -696,7 +802,7 @@ export default class NotchBarExtension extends Extension {
             });
         }, 'background-color: rgba(255,255,255,0.06); border-radius: 12px; color: #c5cad4; margin-top: 8px;'));
         clockColumn.add_child(this._makeButton('Clipboard history', 124,
-            () => this._openClipboardHistory(),
+            () => this._toggleClipboardHistory(),
             'background-color: rgba(255,255,255,0.06); border-radius: 12px; color: #c5cad4; margin-top: 8px;'));
         clockColumn.add_child(this._makeButton('Lock', 124, () => {
             if (Main.screenShield && typeof Main.screenShield.lock === 'function')
@@ -1102,7 +1208,7 @@ export default class NotchBarExtension extends Extension {
 
     disable() {
         this._enabled = false;
-        for (const timer of [this._clockTimer, this._mediaPollTimer, this._waveTimer, this._sleepConfirmTimer, this._batteryTimer, this._focusTimerId]) {
+        for (const timer of [this._clockTimer, this._mediaPollTimer, this._waveTimer, this._sleepConfirmTimer, this._batteryTimer, this._focusTimerId, this._clipboardPollTimer]) {
             if (timer)
                 GLib.Source.remove(timer);
         }
@@ -1116,6 +1222,7 @@ export default class NotchBarExtension extends Extension {
         this._focusRemaining = null;
         this._focusPaused = false;
         this._focusSessionDuration = null;
+        this._clipboardPollTimer = null;
         Main.wm.removeKeybinding('toggle-panel');
         Main.wm.removeKeybinding('clipboard-history-shortcut');
         if (this._settingsChangedId) {
@@ -1136,6 +1243,7 @@ export default class NotchBarExtension extends Extension {
         }
 
         this._removeCard();
+        this._closeClipboardHistory();
         if (this._notch) {
             if (this._notch.get_parent())
                 this._notch.get_parent().remove_child(this._notch);

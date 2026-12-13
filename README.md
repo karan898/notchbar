@@ -25,7 +25,7 @@ NotchBar is a standalone GNOME Shell extension. Media activity and controls use 
 - Album thumbnail in the collapsed notch (middle-click toggles playback; scroll skips tracks)
 - Preferences for high-contrast/black-glass themes, compact mode, focus presets, and shortcut choices
 - Responsive popup with wheel/touch scrolling and no persistent scrollbar
-- Clipboard history button and configurable Super+V / Super+Shift+V shortcuts (requires GNOME Clipboard Indicator)
+- Built-in clipboard history panel: Super+V / Super+Shift+V or the in-card button opens up to 30 recent text entries; click an entry to copy it again. History stays in memory for the current Shell session and clears on logout or extension disable.
 - Notifications, screen lock, and confirmed suspend controls
 
 ## Install from a checkout

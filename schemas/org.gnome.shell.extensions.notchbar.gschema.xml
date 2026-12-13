@@ -56,7 +56,7 @@
     <key name="clipboard-history-shortcut" type="as">
       <default>['&lt;Super&gt;v', '&lt;Super&gt;&lt;Shift&gt;v']</default>
       <summary>Open clipboard history</summary>
-      <description>Shortcut for the installed GNOME Clipboard Indicator history.</description>
+      <description>Shortcut for NotchBar's built-in, session-only clipboard history.</description>
     </key>
   </schema>
 </schemalist>
