@@ -1,0 +1,8 @@
+{
+  "uuid": "notchbar@karansinh-chauhan.github.io",
+  "name": "NotchBar",
+  "description": "A compact, configurable top-center clock and activity panel for GNOME Shell.",
+  "shell-version": ["50"],
+  "url": "https://github.com/karansinh-chauhan/notchbar",
+  "license": "GPL-3.0-or-later"
+}
