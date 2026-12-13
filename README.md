@@ -12,6 +12,10 @@ NotchBar is a standalone GNOME Shell extension. Media activity and controls use 
 - Release checklist and remaining work are in [FEATURES.md](FEATURES.md).
 - [NotchBar 1.0.0 is released on GitHub](https://github.com/karan898/notchbar/releases/tag/v1.0.0), with an install ZIP attached. It is also [submitted to GNOME Extensions](https://extensions.gnome.org/extension/12340/notchbar/) and awaiting review.
 
+## Screenshot
+
+![NotchBar showing media controls, clipboard history, calendar, and focus timer](screenshots/notchbar-overview.jpg)
+
 ## Features
 
 - Centered live clock and interactive calendar
