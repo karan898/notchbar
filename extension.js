@@ -706,7 +706,7 @@ export default class NotchBarExtension extends Extension {
             y_expand: true,
             enable_mouse_scrolling: true,
             hscrollbar_policy: St.PolicyType.NEVER,
-            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            vscrollbar_policy: St.PolicyType.NEVER,
             child: this._calendarColumn,
         });
         this._card.add_child(this._calendarScroll);
